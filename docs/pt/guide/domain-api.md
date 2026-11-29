@@ -128,6 +128,20 @@ Calculator(exclude_tools=["is_prime", "factorial"])
 from semente.logging import log_debug, log_info, log_warning, log_error
 ```
 
+Toda linha começa com o horário e um rótulo de nível colorido (`DEBUG`,
+`INFO`, `WARNING`, `ERROR`); as linhas extras de uma mensagem multi-linha ficam
+alinhadas sob o rótulo. Use `center=True` para centralizar a mensagem entre
+caracteres `=` (`symbol` troca o preenchimento, ex.: `symbol="*"`):
+
+```python
+log_info("Generating speech", center=True)
+# 14:02:11 INFO     ============ Generating speech ============
+```
+
+As cores são ativadas em um TTY; use `FORCE_COLOR=1` (ou
+`SEMENTE_LOG_COLOR=1`) para forçá-las e `NO_COLOR` para desativá-las.
+`logs/errors.log` sempre mantém o timestamp completo e nenhum código ANSI.
+
 ## A garantia
 
 O `scripts/check_domain_purity.sh` faz o CI falhar se qualquer módulo de

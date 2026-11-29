@@ -1,4 +1,6 @@
 import logging
+import os
+import shutil
 import sys
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -6,10 +8,90 @@ from typing import Any, Optional
 
 LOG_DIR = Path.cwd() / "logs"
 
-_ERROR_FORMATTER = logging.Formatter(
-    fmt="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
-    datefmt="%Y-%m-%d %H:%M:%S",
-)
+# Labels keep their natural width; continuation lines align under the message.
+_GAP = "  "
+_CONSOLE_DATE_FORMAT = "%H:%M:%S"
+_FILE_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
+
+_RESET = "\033[0m"
+_BOLD = "\033[1m"
+_LEVEL_COLORS = {
+    "DEBUG": "\033[36m",  # cyan
+    "INFO": "\033[32m",  # green
+    "WARNING": "\033[33m",  # yellow
+    "ERROR": "\033[31m",  # red
+    "CRITICAL": "\033[35m",  # magenta
+}
+
+
+def _use_color(stream: Any) -> bool:
+    """Whether ANSI colors should be emitted for ``stream``."""
+    if os.getenv("NO_COLOR"):
+        return False
+    if os.getenv("FORCE_COLOR") or os.getenv("SEMENTE_LOG_COLOR"):
+        return True
+    return bool(getattr(stream, "isatty", lambda: False)())
+
+
+def _terminal_width() -> int:
+    try:
+        return shutil.get_terminal_size().columns
+    except OSError:  # pragma: no cover - defensive, get_terminal_size has a fallback
+        return 80
+
+
+class SementeFormatter(logging.Formatter):
+    """Label-first, color-coded, multi-line aligned log formatter.
+
+    The first line is ``HH:MM:SS LEVEL    message``. Every following line
+    (including tracebacks) is indented by the width of that prefix, so
+    multi-line messages stay visually attached to their label.
+
+    Messages flagged with ``record.center=True`` are centered across the
+    remaining terminal width between ``record.symbol`` characters (``=`` by
+    default).
+    """
+
+    def __init__(self, *, color: bool = False, with_date: bool = False) -> None:
+        super().__init__(
+            fmt="%(message)s",
+            datefmt=_FILE_DATE_FORMAT if with_date else _CONSOLE_DATE_FORMAT,
+        )
+        self.color = color
+
+    def format(self, record: logging.LogRecord) -> str:
+        level = record.levelname
+        label_width = len(level)
+        plain_label = f"{level:<{label_width}}"
+        color = _LEVEL_COLORS.get(level)
+        label = f"{_BOLD}{color}{plain_label}{_RESET}" if self.color and color else plain_label
+        stamp = self.formatTime(record, self.datefmt)
+        prefix_width = len(stamp) + 1 + label_width + len(_GAP)
+        indent = " " * prefix_width
+
+        message = record.getMessage()
+        if getattr(record, "center", False):
+            symbol = str(getattr(record, "symbol", "=") or "=")[0]
+            message = self._center(message, symbol, _terminal_width() - prefix_width)
+        lines = message.splitlines() or [""]
+
+        body = "\n".join(
+            [lines[0], *(f"{indent}{line}" if line else "" for line in lines[1:])]
+        )
+        output = f"{stamp} {label}{_GAP}{body}"
+        if record.exc_info:
+            traceback = self.formatException(record.exc_info)
+            output += "\n" + "\n".join(
+                f"{indent}{line}" if line else "" for line in traceback.splitlines()
+            )
+        return output
+
+    @staticmethod
+    def _center(message: str, symbol: str, width: int) -> str:
+        """Center the first line in ``width`` chars; keep the rest untouched."""
+        lines = message.splitlines() or [""]
+        centered = f" {lines[0]} ".center(max(width, 1), symbol)
+        return "\n".join([centered, *lines[1:]])
 
 
 def _build_error_file_handler() -> Optional[RotatingFileHandler]:
@@ -32,8 +114,15 @@ def _build_error_file_handler() -> Optional[RotatingFileHandler]:
         )
         return None
     handler.setLevel(logging.ERROR)
-    handler.setFormatter(_ERROR_FORMATTER)
+    handler.setFormatter(SementeFormatter(color=False, with_date=True))
     return handler
+
+
+def _build_console_handler(level: int) -> logging.StreamHandler:
+    console = logging.StreamHandler()
+    console.setLevel(level)
+    console.setFormatter(SementeFormatter(color=_use_color(sys.stderr)))
+    return console
 
 
 def setup_logging(config: Any) -> None:
@@ -52,10 +141,19 @@ def setup_logging(config: Any) -> None:
     # Semente-level logger (stdlib).
     semente_logger = logging.getLogger("semente")
     semente_logger.setLevel(console_level)
-    if not any(isinstance(h, logging.StreamHandler) for h in semente_logger.handlers):
-        console = logging.StreamHandler()
+    console = next(
+        (h for h in semente_logger.handlers if type(h) is logging.StreamHandler),
+        None,
+    )
+    if console is None:
+        semente_logger.addHandler(_build_console_handler(console_level))
+    else:
+        # Re-apply the formatter: an interpreter that configured logging before
+        # this module loaded could otherwise keep a stale, unformatted handler.
         console.setLevel(console_level)
-        semente_logger.addHandler(console)
+        console.setFormatter(
+            SementeFormatter(color=_use_color(getattr(console, "stream", sys.stderr)))
+        )
     if error_handler is not None and not any(
         getattr(h, "baseFilename", None) == error_path for h in semente_logger.handlers
     ):
