@@ -15,14 +15,26 @@ concurrency:
 jobs:
   release:
     name: Tag and publish
-    # Never react to the bot's own release commit (defensive: GITHUB_TOKEN pushes
-    # do not trigger workflows, but a PAT-based push would).
+    # Never react to the bot's own release commit. Unlike GITHUB_TOKEN,
+    # GitHub App tokens do trigger workflows, so this guard prevents a loop.
     if: "${{ github.event.head_commit != null && !startsWith(github.event.head_commit.message, 'chore(release):') }}"
     runs-on: ubuntu-latest
     steps:
+      # The `main` ruleset requires pull requests, and the built-in GitHub
+      # Actions app cannot be a bypass actor. The release bot is the
+      # `workflow-github-bot` app, which is in the ruleset's bypass list.
+      - name: Mint a token for the release bot
+        id: bot
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.WORKFLOW_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.WORKFLOW_BOT_PRIVATE_KEY }}
+          permission-contents: write
+
       - name: Check out main with full history and tags
         uses: actions/checkout@v4
         with:
+          token: ${{ steps.bot.outputs.token }}
           fetch-depth: 0
           fetch-tags: true
 
@@ -223,7 +235,7 @@ jobs:
 
       - name: Publish the GitHub release
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.bot.outputs.token }}
           TAG: ${{ steps.version.outputs.tag }}
           NOTES_FILE: ${{ runner.temp }}/release-notes.md
         run: |
