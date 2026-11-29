@@ -1,15 +1,13 @@
 """minimal-chat domain — the DomainSpec Semente assembles into the app.
 
-Besides the example tool, this domain declares input guardrails: they run on
-every user input (pipeline, channel doors, persistence) and redact sensitive
-spans or block the turn. See docs: Guardrails.
+Besides the example tools (in ``domain/tools/``), this domain declares input
+guardrails: they run on every user input (pipeline, channel doors,
+persistence) and redact sensitive spans or block the turn. See docs:
+Guardrails.
 """
 
-import json
 import re
 
-from semente import tool
-from semente.context import Context as RunContext
 from semente.domain import DomainSpec
 from semente.guardrails import (
     EmailGuardrail,
@@ -18,33 +16,7 @@ from semente.guardrails import (
     RegexGuardrail,
 )
 
-
-@tool(description="Echo the given message back to the user.")
-def echo(message: str) -> str:
-    """Return the message unchanged — an example tool to replace."""
-    return f"Echo: {message}"
-
-
-@tool(
-    description=(
-        "Prints the GeoJSON of the current run's GeoInput to the server "
-        "terminal. Use this when the user asks to print, show, inspect or "
-        "debug the GeoJSON/geospatial input."
-    )
-)
-def print_geojson(run_context: RunContext) -> str:
-    """Print the current GeoInput GeoJSON to the terminal for inspection."""
-    geo = run_context.input.geo
-    if geo is None:
-        return "No GeoInput was found for this run."
-
-    print(
-        f"=== GeoInput id={geo.id} source={geo.source} "
-        f"filename={geo.filename} ===",
-        flush=True,
-    )
-    print(json.dumps(geo.geojson, indent=2, ensure_ascii=False), flush=True)
-    return f"GeoJSON for '{geo.id}' printed to the terminal."
+from .tools import echo, print_geojson
 
 
 class PhoneGuardrail(RegexGuardrail):
