@@ -14,7 +14,17 @@ from semente.context import Context
 from semente.domain import DomainSpec
 from semente.logging import log_debug, log_error, log_info, log_warning
 from semente.skills import load_skills
-from semente.tools import Audio, Calculator, File, Image, ToolResult, Video, tool
+from semente.tools import (
+    Audio,
+    Calculator,
+    File,
+    GeoInput,
+    Image,
+    Input,
+    ToolResult,
+    Video,
+    tool,
+)
 
 __all__ = [
     "DomainSpec",
@@ -25,6 +35,8 @@ __all__ = [
     "Video",
     "File",
     "Audio",
+    "GeoInput",
+    "Input",
     "Calculator",
     "load_skills",
     "log_debug",

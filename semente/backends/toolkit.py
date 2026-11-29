@@ -14,16 +14,22 @@ import types
 import typing
 from typing import Any
 
-from semente.tools.types import Tool, ToolResult
+from semente.tools.types import Input, Tool, ToolResult
 
 
 class StateContext:
     """Minimal Context for resolving dynamic tools/instructions against a state dict."""
 
-    def __init__(self, session_state: dict, user_id: str | None = None):
+    def __init__(
+        self,
+        session_state: dict,
+        user_id: str | None = None,
+        run_input: Input | None = None,
+    ):
         self.session_state = session_state
         self.user_id = user_id
         self.messages = None
+        self.input = run_input or Input()
 
 
 def unwrap(func):
@@ -121,23 +127,39 @@ def build_hook_chain(func, hooks, has_run_context):
 
 # Framework-managed parameters: never exposed to the model; injected at
 # call time by the backend (mirrors agno's handling of ``files``).
-_MANAGED_PARAMS = ("run_context", "files")
+_MANAGED_PARAMS = ("run_context", "files", "run_input")
 
 
-def run_tool(tool, args: dict, ctx, media_bag: dict, input_files: list | None = None) -> str:
+def run_tool(
+    tool,
+    args: dict,
+    ctx,
+    media_bag: dict,
+    input_files: list | None = None,
+    run_input: Input | None = None,
+) -> str:
     """Execute one tool: hook chain + raw func; media stashed, text returned.
 
-    ``input_files`` (the run's attached files) is injected into any tool
-    declaring a ``files`` parameter, mirroring agno's framework injection.
+    ``input_files`` (the run's non-geospatial attachments) is injected into
+    any tool declaring a ``files`` parameter. ``run_input`` (the complete
+    :class:`Input`) is injected into tools declaring ``run_input``; every tool
+    can also read it from ``ctx.input``.
     """
     func = unwrap(tool)
     sig = inspect.signature(func)
     has_run_context = "run_context" in sig.parameters
     wants_files = "files" in sig.parameters
+    wants_run_input = "run_input" in sig.parameters
+    effective_input = run_input if run_input is not None else getattr(ctx, "input", None)
     hooks = getattr(tool, "tool_hooks", None) or []
     chain = build_hook_chain(func, hooks, has_run_context)
     if wants_files:
-        args = {**args, "files": list(input_files or [])}
+        files = list(input_files) if input_files is not None else list(
+            getattr(effective_input, "files", None) or []
+        )
+        args = {**args, "files": files}
+    if wants_run_input:
+        args = {**args, "run_input": effective_input or Input()}
     return result_to_str(chain(args, ctx), media_bag)
 
 

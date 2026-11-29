@@ -4,11 +4,13 @@ Covers the engine-agnostic seams the ADK backend owns: media bag (A-M),
 tool-hook bridge (A-H), and knowledge tool injection (A-K).
 """
 
+import inspect
+
 from semente.backends.adk import _adapt_tool
 from semente.backends.toolkit import new_media_bag
 from semente.knowledge import build_search_tool
 from semente.tools import tool
-from semente.tools.types import Image, ToolResult
+from semente.tools.types import GeoInput, Image, Input, ToolResult
 
 
 def test_media_bag_stashes_media_and_returns_text():
@@ -77,6 +79,40 @@ def test_hook_continues_chain_with_property():
     out = adapted(feature_id="f1", tool_context=_FakeToolContext({"all_properties": [1]}))
     assert out == "map for f1"
     assert len(bag["images"]) == 1
+
+
+def test_run_input_is_injected_as_managed_param():
+    received = []
+
+    @tool()
+    def register_geo(run_input: Input) -> ToolResult:
+        received.append(run_input)
+        return ToolResult(content="ok")
+
+    geo = GeoInput(id="shape", geojson={"type": "Polygon", "coordinates": []})
+    run_input = Input(input="registrar", geo=geo)
+    adapted = _adapt_tool(register_geo, new_media_bag(), run_input=run_input)
+
+    assert "run_input" not in inspect.signature(adapted).parameters
+    assert adapted() == "ok"
+    assert received == [run_input]
+
+
+def test_run_input_is_available_on_tool_context():
+    seen = []
+
+    @tool()
+    def register_geo(run_context) -> ToolResult:
+        seen.append(run_context.input)
+        return ToolResult(content="ok")
+
+    run_input = Input(input="registrar")
+    adapted = _adapt_tool(
+        register_geo, new_media_bag(), run_input=run_input
+    )
+
+    assert adapted(tool_context=_FakeToolContext({})) == "ok"
+    assert seen == [run_input]
 
 
 def test_hook_schema_renames_run_context():

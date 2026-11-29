@@ -7,10 +7,11 @@ registry, no step-name lookups).
 
 Pipeline (feature toggles from the manifest ``features`` in parentheses):
 
-    _input_preprocessing   media -> text, geo files -> GeoJSON (always)
+    _input_preprocessing   media -> text, geo files -> GeoInput (always)
     _run_input_guardrails  pluggable guardrail chain: redaction or a
                            blocked turn with a reply (guardrails)
-    _needs_onboarding      terms (terms-acceptance) + profile gate
+    _needs_onboarding      terms (terms-acceptance) + first contact
+                           (first-contact) + profile gate
     ├─ True:  _run_welcoming_agent
     └─ False: _summarize_conversation (summarization)
               _process_feedback      (interaction_assessment; returns whether a
@@ -51,6 +52,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import re
 from pathlib import Path
 from typing import Any, Optional
 
@@ -71,7 +73,7 @@ from semente.schemas.user_persona import (
 )
 from semente.schemas.workflow_state import WorkflowState
 from semente.services.session_migration import migrate_session_state
-from semente.tools.types import File
+from semente.tools.types import File, GeoInput, Input
 
 # ---------------------------------------------------------------------------
 # Geo intake helpers
@@ -123,22 +125,68 @@ def _file_content(file: File) -> bytes:
     return b""
 
 
-def _convert_geo_files(files: list[File]) -> tuple[list[File], list[str]]:
-    """Converts supported geospatial files to GeoJSON ``File`` objects.
+def _geo_input_id(filename: str | None) -> str:
+    """Stable, marker-safe identifier for a file-backed GeoInput."""
+    stem = Path(filename or "").stem
+    safe = re.sub(r"[^A-Za-z0-9_-]+", "_", stem).strip("_")
+    return safe or "geojson"
+
+
+def _geo_input_context(geo: GeoInput | None) -> str:
+    """Small system-context block announcing the current run's GeoInput."""
+    if geo is None:
+        return ""
+
+    summary = geo.summary()
+    attributes = [f'id="{geo.id}"', f'source="{geo.source}"']
+    if geo.filename:
+        attributes.append(f'filename="{geo.filename}"')
+    if summary.get("type"):
+        attributes.append(f'type="{summary["type"]}"')
+    if summary.get("features"):
+        attributes.append(f'features="{summary["features"]}"')
+    layers = summary.get("layers") or []
+    if layers:
+        attributes.append(f'layers="{",".join(str(layer) for layer in layers)}"')
+    if summary.get("polygons"):
+        attributes.append(f'polygons="{summary["polygons"]}"')
+    geometries = summary.get("geometries") or []
+    if geometries:
+        attributes.append(f'geometries="{",".join(geometries)}"')
+
+    return (
+        "A geospatial input is available for this run:\n"
+        f"<geo_input {' '.join(attributes)}/>\n"
+        "Tools read it from run_context.input.geo. Do not ask the user to "
+        "resend the file and do not copy GeoJSON into tool arguments."
+    )
+
+
+def _convert_geo_files(
+    files: list[File],
+) -> tuple[list[GeoInput], list[str], list[File]]:
+    """Converts supported geospatial files to :class:`GeoInput` objects.
 
     Returns:
-        Tuple (converted files, error notices).
+        Tuple ``(converted, errors, non_geo_files)``. ``non_geo_files`` keeps
+        the attachments that were not geospatial so they can travel in
+        ``Input.files``; geospatial documents are never put there.
     """
     from semente.services.geospatial.geojson_io import (
+        SHAPEFILE_EXTENSIONS,
         SUPPORTED_EXTENSIONS,
         GeoFileError,
         UnsupportedFormatError,
         convert_geo_file_to_geojson,
+        geopandas_import_available,
+        parse_geojson_object,
+        resolve_geo_filename,
         save_debug_json,
     )
 
-    converted: list[File] = []
+    converted: list[GeoInput] = []
     errors: list[str] = []
+    non_geo_files: list[File] = []
 
     for file in files:
         filename = _file_name(file)
@@ -146,48 +194,90 @@ def _convert_geo_files(files: list[File]) -> tuple[list[File], list[str]]:
         if not content:
             continue
 
-        if Path(filename).suffix.lower() not in SUPPORTED_EXTENSIONS:
+        suffix = Path(filename).suffix.lower()
+        if suffix not in SUPPORTED_EXTENSIONS:
             # WhatsApp may omit the filename; sniff the file type from its
-            # magic bytes. Files that are not geospatial are left untouched.
-            from semente.services.geospatial.geojson_io import resolve_geo_filename
-
+            # magic bytes. Files that are not geospatial travel as ordinary
+            # attachments.
             resolved = resolve_geo_filename(filename, content)
-            if Path(resolved).suffix.lower() in SUPPORTED_EXTENSIONS:
-                filename = resolved
-            else:
+            if Path(resolved).suffix.lower() not in SUPPORTED_EXTENSIONS:
+                non_geo_files.append(file)
                 continue
+            filename = resolved
+            suffix = Path(filename).suffix.lower()
 
-        try:
-            geojson_bytes = convert_geo_file_to_geojson(content, filename)
-        except UnsupportedFormatError:
-            continue
-        except GeoFileError as error:
-            log_error(f"geojson conversion failed for {filename}: {error}")
-            errors.append(str(error))
-            continue
-        except Exception as error:  # pragma: no cover - defensive
-            log_error(f"unexpected geojson conversion failure for {filename}: {error}")
+        if suffix in SHAPEFILE_EXTENSIONS:
             errors.append(
-                "An unexpected error occurred while processing the uploaded file. "
-                "Try again with a different file."
+                "Shapefile files (.shp/.shx/.dbf/.prj/.cpg) must be sent "
+                "inside a .zip or .rar together with all shapefile components."
             )
             continue
 
-        stem = Path(filename).stem or "property"
-        debug_path = save_debug_json(geojson_bytes, f"input_converted_{stem}")
+        geojson_bytes: Optional[bytes] = None
+        geojson_obj: Optional[dict] = None
+
+        # GeoJSON is plain JSON: parse it without the optional geo stack.
+        if suffix in (".geojson", ".json"):
+            try:
+                geojson_obj = parse_geojson_object(content)
+                geojson_bytes = json.dumps(
+                    geojson_obj, ensure_ascii=False
+                ).encode("utf-8")
+            except Exception:
+                geojson_obj = None
+
+        if geojson_obj is None:
+            if not geopandas_import_available():
+                errors.append(
+                    "Geospatial file support is not installed on the server. "
+                    "Send the file as GeoJSON."
+                )
+                continue
+            try:
+                geojson_bytes = convert_geo_file_to_geojson(content, filename)
+                geojson_obj = parse_geojson_object(geojson_bytes)
+            except UnsupportedFormatError:
+                non_geo_files.append(file)
+                continue
+            except GeoFileError as error:
+                log_error(f"geojson conversion failed for {filename}: {error}")
+                errors.append(str(error))
+                continue
+            except Exception as error:  # pragma: no cover - defensive
+                log_error(
+                    f"unexpected geojson conversion failure for {filename}: {error}"
+                )
+                errors.append(
+                    "An unexpected error occurred while processing the uploaded "
+                    "file. Try again with a different file."
+                )
+                continue
+
+        if geojson_obj is None or geojson_bytes is None:
+            errors.append(
+                "The uploaded geospatial file could not be interpreted. "
+                "Check the file and try again."
+            )
+            continue
+
+        input_id = _geo_input_id(filename)
+        debug_path = save_debug_json(
+            geojson_bytes, f"input_converted_{input_id}"
+        )
         if debug_path:
             log_debug(f"converted geojson saved for debugging: {debug_path}")
 
         converted.append(
-            File(
+            GeoInput(
+                id=input_id,
+                geojson=geojson_obj,
+                source="file",
+                filename=filename,
                 content=geojson_bytes,
-                mime_type="application/json",
-                name=f"{stem}.json",
-                format="geojson",
             )
         )
 
-    return converted, errors
+    return converted, errors, non_geo_files
 
 
 # ---------------------------------------------------------------------------
@@ -199,7 +289,8 @@ class Harness:
 
     Args:
         agent: The single backend agent built from the DomainSpec.
-        welcoming_agent: The onboarding agent (terms + persona stages).
+        welcoming_agent: The onboarding agent (terms, persona or greeting-only
+            stage, depending on the feature toggles).
         manifest: The parsed ``semente.yaml`` — name and feature toggles.
         store: Optional :class:`SessionStore` for cross-run persistence.
         guardrails: The :class:`GuardrailChain` composed from the domain's
@@ -289,16 +380,19 @@ class Harness:
 
         session: Session = self._load_session(user_id, session_id, session_state)
 
-        user_text, geo_files = self._input_preprocessing(input, images, audio, files)
+        user_text, run_input = self._input_preprocessing(
+            input, images, audio, files, videos
+        )
 
         guardrail_block: Optional[GuardrailResult] = None
         if self.features.get("guardrails", True):
             user_text, guardrail_block = self._run_input_guardrails(user_text, session)
+            run_input.input = user_text
 
         if guardrail_block is not None:
             final = StepOutput(content=guardrail_block.response or "")
         elif self._needs_onboarding(session.session_state, user_id):
-            final = self._run_welcoming_agent(session, user_text, images, audio)
+            final = self._run_welcoming_agent(session, user_text, run_input)
         else:
             needs_remediation = False
             if self.features.get("summarization", True):
@@ -306,7 +400,11 @@ class Harness:
             if self._interaction_assessment_enabled():
                 needs_remediation = self._process_feedback(session, user_text, session.session_state)
             agent_input = self._build_agent_input(
-                session, user_text, session.session_state, needs_remediation
+                session,
+                user_text,
+                session.session_state,
+                needs_remediation,
+                run_input=run_input,
             )
             # Cycle turns (the frustration turn + the turn evaluating the
             # remediation) and onboarding are never recorded as clean SFT
@@ -316,7 +414,7 @@ class Harness:
                 assessment is not None and assessment.pending is not None
             )
             routed = self._run_single_agent(
-                agent_input, images, audio, geo_files,
+                agent_input, run_input,
                 session.session_state, user_id, record=not cycle_turn,
             )
 
@@ -338,7 +436,10 @@ class Harness:
             final = routed
 
         final = self._finalize_output(final, user_id)
-        self._persist_session(session, input, final)
+        # The input bundle is run-scoped; never persist it (or the raw pasted
+        # GeoJSON) in the history/state.
+        session.session_state.pop("geo_input_context", None)
+        self._persist_session(session, user_text, final)
         self._finalize_pending_history(session)
         return final
 
@@ -398,12 +499,18 @@ class Harness:
         images: Optional[list],
         audio: Optional[list],
         files: Optional[list],
-    ) -> tuple[str, Optional[list[File]]]:
-        """Convert media to text and geospatial documents to GeoJSON.
+        videos: Optional[list] = None,
+    ) -> tuple[str, Input]:
+        """Convert media to text and build the complete tool-facing Input.
 
         Returns:
-            Tuple ``(user_text, geo_files)`` — the consolidated text for the
-            next stages and the converted GeoJSON files for the agent.
+            Tuple ``(user_text, run_input)`` — the consolidated text for the
+            next stages, and the :class:`Input` bundle (text, media, files and
+            the single :class:`GeoInput`) injected into every tool.
+
+        Pasted GeoJSON is extracted before the guardrail stage, replaced by a
+        ``<geo_input id="..."/>`` marker, and stored only in the run-scoped
+        Input — never in the persisted history.
 
         The transcription and the description are redacted HERE, and not in
         the pipeline guardrail stage: the redacted text is what gets persisted
@@ -412,11 +519,19 @@ class Harness:
         channel doors (MessageContent __post_init__ in whatsapp/helpers;
         streamlit_webapp).
         """
+        from semente.services.geospatial.geojson_io import (
+            GEO_INPUT_PLACEHOLDER,
+            extract_geojson_from_text,
+        )
+
         parts: list[str] = []
+        pasted_geojsons: list[dict] = []
 
         texto = _input_as_string(input)
         if texto:
-            parts.append(texto)
+            cleaned, pasted_geojsons = extract_geojson_from_text(texto)
+            if cleaned:
+                parts.append(cleaned)
 
         if images:
             from semente.agents.media_agents import image_description_agent
@@ -447,27 +562,53 @@ class Harness:
             except Exception as e:
                 log_error(f"audio transcription failed: {e}")
 
-        geo_files: Optional[list[File]] = None
+        geo_candidates: list[GeoInput] = [
+            GeoInput(id="geojson", geojson=obj, source="text")
+            for obj in pasted_geojsons
+        ]
+        non_geo_files: list[File] = list(files or [])
+        errors: list[str] = []
+
         if files:
-            from semente.services.geospatial.geojson_io import geopandas_import_available
+            log_debug("Converting geo file to GeoJSON...")
+            converted, errors, non_geo_files = _convert_geo_files(files)
+            geo_candidates.extend(converted)
 
-            if geopandas_import_available():
-                log_debug("Converting geo file to GeoJson...")
-                converted, errors = _convert_geo_files(files)
-                geo_files = converted or None
-            else:
-                log_error(
-                    "geo files received but the 'geo' extra is not installed "
-                    "(geopandas/shapely); files ignored"
-                )
-                errors = []
-            for error in errors:
-                parts.append(
-                    f"[GEOSPATIAL FILE]The uploaded file could not be processed: "
-                    f"{error}[/GEOSPATIAL FILE]"
-                )
+        geo = geo_candidates[0] if geo_candidates else None
+        if len(geo_candidates) > 1:
+            errors.append(
+                "Only one geospatial input per message is supported right now. "
+                "The first geospatial input was used."
+            )
 
-        return "\n".join(parts), geo_files
+        for error in errors:
+            parts.append(
+                f"[GEOSPATIAL FILE]The uploaded file could not be processed: "
+                f"{error}[/GEOSPATIAL FILE]"
+            )
+
+        if geo is not None:
+            marker = f'<geo_input id="{geo.id}"/>'
+            replaced = False
+            for index, part in enumerate(parts):
+                if GEO_INPUT_PLACEHOLDER in part:
+                    parts[index] = part.replace(GEO_INPUT_PLACEHOLDER, marker)
+                    replaced = True
+            if not replaced:
+                # The GeoInput came from an uploaded file; make it visible in
+                # the user text just like pasted GeoJSON.
+                parts.append(marker)
+
+        user_text = "\n".join(parts)
+        run_input = Input(
+            input=user_text,
+            images=list(images or []),
+            videos=list(videos or []),
+            audios=list(audio or []),
+            files=non_geo_files,
+            geo=geo,
+        )
+        return user_text, run_input
 
     # ------------------------------------------------------------------
     # Guardrail chain
@@ -579,17 +720,42 @@ class Harness:
             return bool(value.get("enable", False))
         return bool(value)
 
+    def _first_contact_enabled(self) -> bool:
+        """The ``features.first-contact`` gate (absent means on).
+
+        On: the first contact is a greeting plus the name/role persona
+        meeting. Off: no greeting and no persona meeting — the persona system
+        keeps working, but name/role are never asked during onboarding. The
+        terms stage, when enabled, still greets while asking for consent.
+        Accepts a bare boolean, a dict, or anything carrying an ``enable``
+        attribute.
+        """
+        value = self.features.get("first-contact", True)
+        if hasattr(value, "enable"):
+            return bool(value.enable)
+        if isinstance(value, dict):
+            return bool(value.get("enable", True))
+        return bool(value)
+
     def _needs_onboarding(self, state: dict, user_id: Optional[str]) -> bool:
         """Return True if the user still needs to go through onboarding.
 
         Onboarding covers the formal acceptance of the terms (only when
-        ``features.terms-acceptance`` is enabled) and the identification
-        profile (name + role). Both are resolved from ``session_state`` when
-        present and only looked up in the database for the parts still
-        missing, so a user who already completed them is never asked again —
-        not even in a brand new session. On the way out, the stored profile is
-        copied into ``session_state`` so the agent can personalise from the
-        first reply.
+        ``features.terms-acceptance`` is enabled) and, when
+        ``features.first-contact`` is on, the identification profile (name +
+        role). Both are resolved from ``session_state`` when present and only
+        looked up in the database for the parts still missing, so a user who
+        already completed them is never asked again — not even in a brand new
+        session. On the way out, the stored profile is copied into
+        ``session_state`` so the agent can personalise from the first reply.
+
+        ``features.first-contact: false`` disables the greeting and the
+        persona meeting. Only the terms stage (when enabled) still needs the
+        welcoming agent; its prompt greets the user while asking for consent.
+
+        When neither the terms nor the first contact is enabled there is
+        nothing for the welcoming agent to do, so the gate returns False
+        immediately and the main agent handles every turn.
 
         ``features.onboarding: false`` turns the whole gate off (terms and
         profile): every turn goes straight to the main agent — meant for
@@ -614,8 +780,40 @@ class Harness:
             return False
 
         terms_enabled = self._terms_enabled()
+        first_contact_enabled = self._first_contact_enabled()
+
+        # Nothing to onboard: no terms to accept and no first contact
+        # (greeting + persona meeting). Never call the welcoming agent.
+        if not terms_enabled and not first_contact_enabled:
+            return False
+
         terms_accepted = bool(state.get("terms_accepted")) or not terms_enabled
         persona = state.get("user_persona") or {}
+
+        # First-contact off: terms only (the both-off case returned above).
+        # No persona gate, no greeting and no profile lookup.
+        if not first_contact_enabled:
+            if terms_accepted:
+                return False
+
+            user_id = user_id or state.get("user_id")
+            if not user_id:
+                return True
+
+            db_session = SessionLocal()
+            try:
+                acceptance = db_session.query(UserTermsAcceptance).filter(
+                    UserTermsAcceptance.user_id == user_id,
+                    UserTermsAcceptance.accepted == True,  # noqa: E712
+                ).first()
+            finally:
+                db_session.close()
+
+            if not acceptance:
+                return True
+
+            state["terms_accepted"] = True
+            return False
 
         if terms_accepted and is_persona_complete(persona):
             return False
@@ -666,22 +864,21 @@ class Harness:
         self,
         session: Session,
         user_text: str,
-        images: Optional[list],
-        audio: Optional[list],
+        run_input: Input,
     ) -> StepOutput:
-        """Run the staged welcoming agent (terms, then persona).
+        """Run the staged welcoming agent (terms or persona stage).
 
         Onboarding turns (terms acceptance, persona setup) are SFT noise:
         they are never recorded into ``recent_agent_runs``.
         """
         return self._invoke_agent(
             self.welcoming_agent,
-            self._build_agent_input(session, user_text, session.session_state),
-            images,
-            audio,
-            files=None,
-            state=session.session_state,
-            user_id=session.user_id,
+            self._build_agent_input(
+                session, user_text, session.session_state, run_input=run_input
+            ),
+            run_input,
+            session.session_state,
+            session.user_id,
             record=False,
         )
 
@@ -1107,6 +1304,7 @@ class Harness:
         user_text: str,
         state: dict,
         remediate: bool = False,
+        run_input: Input | None = None,
     ) -> str:
         """Assemble the input string for the single agent (or welcoming agent).
 
@@ -1117,6 +1315,8 @@ class Harness:
         (frustration detected and the user did not change the topic), a
         ``<feedback_instruction>`` block is appended: the agent must generate
         a better answer without apologizing, or move on to the next topic.
+        ``run_input`` announces the current GeoInput through
+        ``state['geo_input_context']``.
         """
         input_manager = InputManager.model_validate(state.get("summary_state", {}))
 
@@ -1135,6 +1335,9 @@ class Harness:
             history_block += "</iterations>"
 
         state["history_context"] = history_block
+        state["geo_input_context"] = _geo_input_context(
+            run_input.geo if run_input is not None else None
+        )
 
         parts: list[str] = []
         if user_text:
@@ -1166,28 +1369,24 @@ class Harness:
     def _run_single_agent(
         self,
         agent_input: str,
-        images: Optional[list],
-        audio: Optional[list],
-        geo_files: Optional[list[File]],
+        run_input: Input,
         state: dict,
         user_id: str,
         record: bool = True,
     ) -> StepOutput:
-        """Run the single agent with the enriched input and full state."""
-        if geo_files:
+        """Run the single agent with the enriched input and full run Input."""
+        if run_input.geo is not None:
             log_debug(
-                f"forwarding files to {getattr(self.agent, 'name', 'agent')}: "
-                f"{[getattr(f, 'name', None) or getattr(f, 'filename', None) for f in geo_files]}"
+                f"forwarding GeoInput '{run_input.geo.id}' to "
+                f"{getattr(self.agent, 'name', 'agent')}"
             )
 
         return self._invoke_agent(
             self.agent,
             agent_input,
-            images,
-            audio,
-            files=geo_files,
-            state=state,
-            user_id=user_id,
+            run_input,
+            state,
+            user_id,
             record=record,
         )
 
@@ -1195,9 +1394,7 @@ class Harness:
         self,
         agent: Any,
         text: str,
-        images: Optional[list],
-        audio: Optional[list],
-        files: Optional[list[File]],
+        run_input: Input,
         state: dict,
         user_id: str,
         record: bool = True,
@@ -1215,9 +1412,10 @@ class Harness:
             turn = agent.run(
                 AgentInput(
                     text=text,
-                    images=images or None,
-                    audio=audio or None,
-                    files=files,
+                    images=run_input.images or None,
+                    audio=run_input.audios or None,
+                    files=run_input.files or None,
+                    run_input=run_input,
                     session_state=state,
                     user_id=user_id,
                 )
@@ -1450,6 +1648,7 @@ def get_harness(manifest_path: str | None = None) -> Harness:
     welcoming_agent = build_welcoming_agent(
         tts_enabled=manifest.features.get("tts", True),
         terms=manifest.features.get("terms-acceptance"),
+        first_contact=manifest.features.get("first-contact", True),
         app_name=manifest.name,
         base_dir=manifest.source_dir,
     )

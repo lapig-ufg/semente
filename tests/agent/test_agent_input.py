@@ -9,6 +9,7 @@ text is a plain value passed straight to ``_build_agent_input``, so the bug
 class is structurally impossible; these tests pin that down.
 """
 
+from semente.agents.build_agent import context_blocks
 from semente.core.harness import Harness
 from semente.core.types import Session
 from semente.manifest import Manifest
@@ -45,6 +46,12 @@ def test_agent_input_empty_text_is_empty_string():
     agent = _agent()
     out = agent._build_agent_input(_session("s"), "", {})
     assert out == ""
+
+
+def test_context_blocks_includes_geo_input_context():
+    blocks = context_blocks({"geo_input_context": "A geospatial input is available."})
+    assert "<geo_input_context>" in blocks
+    assert "A geospatial input is available." in blocks
 
 
 def test_agent_input_stashes_history_block_in_state():

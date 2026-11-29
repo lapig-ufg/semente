@@ -36,13 +36,15 @@ from semente.backends.toolkit import (
     result_to_str,
     unwrap,
 )
+from semente.tools.types import Input
 
 
 class _ToolContextAdapter:
-    """Exposes ``session_state`` over ADK's ToolContext (which has ``.state``)."""
+    """Exposes ``session_state`` and the run ``Input`` over ADK's context."""
 
-    def __init__(self, tool_context):
+    def __init__(self, tool_context, run_input: Input | None = None):
         self._tc = tool_context
+        self.input = run_input or Input()
 
     @property
     def session_state(self):
@@ -53,16 +55,25 @@ class _ToolContextAdapter:
         return getattr(self._tc, "user_id", None)
 
 
-def _adapt_tool(tool, media_bag: dict, input_files: list | None = None):
+def _adapt_tool(
+    tool,
+    media_bag: dict,
+    input_files: list | None = None,
+    run_input: Input | None = None,
+):
     func = unwrap(tool)
     sig = inspect.signature(func)
     has_run_context = "run_context" in sig.parameters
     wants_files = "files" in sig.parameters
+    wants_run_input = "run_input" in sig.parameters
+    effective_input = run_input or Input()
     hooks = getattr(tool, "tool_hooks", None) or []
 
-    # Drop the managed ``files`` param from the visible signature (ADK builds
-    # the tool declaration from it); injected at call time from input_files.
-    visible_params = [p for p in sig.parameters.values() if p.name != "files"]
+    # Drop managed params from the visible signature (ADK builds the tool
+    # declaration from it); injected at call time.
+    visible_params = [
+        p for p in sig.parameters.values() if p.name not in ("files", "run_input")
+    ]
 
     chain = build_hook_chain(func, hooks, has_run_context)
     needs_ctx = has_run_context or bool(hooks)
@@ -71,9 +82,11 @@ def _adapt_tool(tool, media_bag: dict, input_files: list | None = None):
 
         @functools.wraps(func)
         def wrapper(*args, **kwargs):
-            call_args = bind_args(sig.replace(parameters=list(sig.parameters.values())), args, kwargs)
+            call_args = bind_args(sig.replace(parameters=visible_params), args, kwargs)
             if wants_files:
                 call_args["files"] = list(input_files or [])
+            if wants_run_input:
+                call_args["run_input"] = effective_input
             return result_to_str(chain(call_args, None), media_bag)
 
         wrapper.__signature__ = sig.replace(parameters=visible_params)
@@ -95,9 +108,15 @@ def _adapt_tool(tool, media_bag: dict, input_files: list | None = None):
         def wrapper(*args, **kwargs):
             call_args = bind_args(clean_sig, args, kwargs)
             tc = call_args.pop("tool_context", None)
-            ctx = _ToolContextAdapter(tc) if tc is not None else StateContext({})
+            ctx = (
+                _ToolContextAdapter(tc, effective_input)
+                if tc is not None
+                else StateContext({}, run_input=effective_input)
+            )
             if wants_files:
                 call_args["files"] = list(input_files or [])
+            if wants_run_input:
+                call_args["run_input"] = effective_input
             return result_to_str(chain(call_args, ctx), media_bag)
 
         # ADK builds the tool schema from the signature; make it the clean one.
@@ -139,16 +158,27 @@ class AdkAgentAdapter:
         self.spec = spec
         self.app_name = app_name
 
-    def _resolve_tools(self, session_state: dict, media_bag: dict, input_files: list | None = None) -> list:
+    def _resolve_tools(
+        self,
+        session_state: dict,
+        media_bag: dict,
+        input_files: list | None = None,
+        run_input: Input | None = None,
+    ) -> list:
         tools_or_callable = self.spec.tools
         if callable(tools_or_callable) and not isinstance(tools_or_callable, list):
             try:
-                raw = tools_or_callable(StateContext(session_state))
+                raw = tools_or_callable(
+                    StateContext(session_state, run_input=run_input)
+                )
             except TypeError:
                 raw = tools_or_callable()
         else:
             raw = tools_or_callable or []
-        return [_adapt_tool(t, media_bag, input_files) for t in expand_tools(list(raw))]
+        return [
+            _adapt_tool(t, media_bag, input_files, run_input=run_input)
+            for t in expand_tools(list(raw))
+        ]
 
     def run(self, input: AgentInput) -> AgentTurn:
         from google.adk.agents import LlmAgent
@@ -158,13 +188,19 @@ class AdkAgentAdapter:
 
         state = input.session_state if input.session_state is not None else {}
         media_bag = new_media_bag()
+        run_input = input.run_input or Input(
+            input=input.text or "",
+            images=list(input.images or []),
+            audios=list(input.audio or []),
+            files=list(input.files or []),
+        )
 
         instruction = self.spec.instructions
         if not callable(instruction):
             instruction = lambda ctx: str(instruction)  # noqa: E731
 
         def instruction_provider(ctx):
-            text = instruction(_ToolContextAdapter(ctx))
+            text = instruction(_ToolContextAdapter(ctx, run_input))
             if self.spec.knowledge is not None:
                 from semente.knowledge import SEARCH_KNOWLEDGE_INSTRUCTIONS
 
@@ -177,11 +213,22 @@ class AdkAgentAdapter:
 
         model = self.spec.model.model_id if self.spec.model else "gemini-2.5-flash"
 
-        tools = self._resolve_tools(state, media_bag, input_files=list(input.files or []))
+        tools = self._resolve_tools(
+            state,
+            media_bag,
+            input_files=list(input.files or []),
+            run_input=run_input,
+        )
         if self.spec.knowledge is not None:
             from semente.knowledge import build_search_tool
 
-            tools.append(_adapt_tool(build_search_tool(self.spec.knowledge), media_bag))
+            tools.append(
+                _adapt_tool(
+                    build_search_tool(self.spec.knowledge),
+                    media_bag,
+                    run_input=run_input,
+                )
+            )
 
         agent = LlmAgent(
             model=model,

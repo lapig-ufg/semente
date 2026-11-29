@@ -1,13 +1,13 @@
 """minimal-chat domain — the DomainSpec Semente assembles into the app.
 
-Besides the example tool, this domain declares input guardrails: they run on
-every user input (pipeline, channel doors, persistence) and redact sensitive
-spans or block the turn. See docs: Guardrails.
+Besides the example tools (in ``domain/tools/``), this domain declares input
+guardrails: they run on every user input (pipeline, channel doors,
+persistence) and redact sensitive spans or block the turn. See docs:
+Guardrails.
 """
 
 import re
 
-from semente import tool
 from semente.domain import DomainSpec
 from semente.guardrails import (
     EmailGuardrail,
@@ -16,11 +16,7 @@ from semente.guardrails import (
     RegexGuardrail,
 )
 
-
-@tool(description="Echo the given message back to the user.")
-def echo(message: str) -> str:
-    """Return the message unchanged — an example tool to replace."""
-    return f"Echo: {message}"
+from .tools import echo, print_geojson
 
 
 class PhoneGuardrail(RegexGuardrail):
@@ -61,6 +57,6 @@ class CredentialsBlocker(RegexGuardrail):
 
 domain_spec = DomainSpec(
     name="minimal-chat",
-    tools=[echo],
+    tools=[echo, print_geojson],
     guardrails=[PhoneGuardrail(), EmailGuardrail(), CredentialsBlocker()],
 )

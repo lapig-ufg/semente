@@ -69,8 +69,21 @@ _KML = """<?xml version="1.0" encoding="UTF-8"?>
 </Document></kml>"""
 
 
-def test_supported_extensions_match_old_intake():
-    assert SUPPORTED_EXTENSIONS == {".zip", ".rar", ".kmz", ".kml", ".geojson", ".json"}
+def test_supported_extensions_include_gpkg_and_shapefile_components():
+    assert SUPPORTED_EXTENSIONS == {
+        ".zip",
+        ".rar",
+        ".kmz",
+        ".kml",
+        ".geojson",
+        ".json",
+        ".gpkg",
+        ".shp",
+        ".shx",
+        ".dbf",
+        ".prj",
+        ".cpg",
+    }
 
 
 def test_geojson_passthrough_single_polygon():
@@ -225,6 +238,83 @@ def test_polygon_with_hole_keeps_its_interior_ring():
     assert len(geometry["coordinates"]) == 2
 
 
+def test_shp_outside_archive_raises_clear_error():
+    with pytest.raises(GeoFileError) as error:
+        convert_geo_file_to_geojson(b"not a shapefile", "layer.shp")
+
+    message = str(error.value)
+    assert ".zip" in message or ".rar" in message
+
+
+def _write_gpkg(path: str, layers: dict) -> None:
+    for layer_name, polygons in layers.items():
+        gdf = gpd.GeoDataFrame(
+            {"name": [f"p{i}" for i in range(len(polygons))]},
+            geometry=polygons,
+            crs="EPSG:4326",
+        )
+        gdf.to_file(path, layer=layer_name, driver="GPKG")
+
+
+def test_multilayer_gpkg_becomes_geometry_collection_of_multipolygons(tmp_path):
+    path = tmp_path / "data.gpkg"
+    _write_gpkg(
+        str(path),
+        {
+            "layer_a": [
+                Polygon([(0, 0), (0, 1), (1, 1), (1, 0)]),
+                Polygon([(2, 2), (2, 3), (3, 3), (3, 2)]),
+            ],
+            "layer_b": [Polygon([(10, 10), (10, 11), (11, 11), (11, 10)])],
+        },
+    )
+
+    parsed = json.loads(convert_geo_file_to_geojson(path.read_bytes(), "data.gpkg"))
+
+    geometry = parsed["features"][0]["geometry"]
+    assert geometry["type"] == "GeometryCollection"
+    assert len(geometry["geometries"]) == 2
+    assert all(item["type"] == "MultiPolygon" for item in geometry["geometries"])
+
+
+def test_multilayer_single_polygon_layer_is_wrapped_as_multipolygon(tmp_path):
+    path = tmp_path / "data.gpkg"
+    _write_gpkg(
+        str(path),
+        {
+            "layer_a": [Polygon([(0, 0), (0, 1), (1, 1), (1, 0)])],
+            "layer_b": [Polygon([(10, 10), (10, 11), (11, 11), (11, 10)])],
+        },
+    )
+
+    parsed = json.loads(convert_geo_file_to_geojson(path.read_bytes(), "data.gpkg"))
+
+    geometries = parsed["features"][0]["geometry"]["geometries"]
+    assert [item["type"] for item in geometries] == ["MultiPolygon", "MultiPolygon"]
+    assert all(len(item["coordinates"]) == 1 for item in geometries)
+
+
+def test_multilayer_preserves_layer_names_and_polygon_counts(tmp_path):
+    path = tmp_path / "data.gpkg"
+    _write_gpkg(
+        str(path),
+        {
+            "layer_a": [
+                Polygon([(0, 0), (0, 1), (1, 1), (1, 0)]),
+                Polygon([(2, 2), (2, 3), (3, 3), (3, 2)]),
+            ],
+            "layer_b": [Polygon([(10, 10), (10, 11), (11, 11), (11, 10)])],
+        },
+    )
+
+    parsed = json.loads(convert_geo_file_to_geojson(path.read_bytes(), "data.gpkg"))
+
+    properties = parsed["features"][0]["properties"]
+    assert properties["layer_names"] == ["layer_a", "layer_b"]
+    assert properties["polygon_counts"] == [2, 1]
+    assert len(properties["polygon_labels"]) == 2
+
+
 def test_resolve_geo_filename_passes_supported_through():
     assert resolve_geo_filename("shape.zip", b"") == "shape.zip"
 
@@ -271,3 +361,79 @@ def test_save_debug_json_accepts_dict(monkeypatch, tmp_path):
     path = save_debug_json(_multi_polygon_geojson(), "tool")
 
     assert path is not None and path.exists()
+
+
+# ---------------------------------------------------------------------------
+# polygon_labels: the source name of each polygon, aligned with the parts
+# ---------------------------------------------------------------------------
+
+def _zipped_shapefile(columns: dict, geometries: list) -> bytes:
+    """Builds a zipped shapefile with the given attribute columns."""
+    with tempfile.TemporaryDirectory() as tmp:
+        gdf = gpd.GeoDataFrame(columns, geometry=geometries, crs="EPSG:4326")
+        gdf.to_file(os.path.join(tmp, "layer.shp"))
+
+        zip_path = os.path.join(tmp, "shape.zip")
+        with zipfile.ZipFile(zip_path, "w") as archive:
+            for name in os.listdir(tmp):
+                if name.endswith((".shp", ".shx", ".dbf", ".prj", ".cpg")):
+                    archive.write(os.path.join(tmp, name), name)
+
+        return open(zip_path, "rb").read()
+
+
+def _square(x: float) -> Polygon:
+    return Polygon([(x, 0), (x, 1), (x + 1, 1), (x + 1, 0)])
+
+
+def _labels(content: bytes, filename: str) -> list:
+    parsed = json.loads(convert_geo_file_to_geojson(content, filename))
+    return parsed["features"][0]["properties"]["polygon_labels"]
+
+
+def test_kml_placemark_names_become_polygon_labels():
+    assert _labels(_KML.encode(), "map.kml") == ["P1", "P2"]
+
+
+def test_shapefile_label_column_is_case_insensitive():
+    content = _zipped_shapefile({"NOME": ["A", "B"]}, [_square(0), _square(2)])
+
+    assert _labels(content, "shape.zip") == ["A", "B"]
+
+
+def test_shapefile_without_label_column_has_no_labels():
+    content = _zipped_shapefile({"area": [1.5, 2.5]}, [_square(0), _square(2)])
+
+    assert _labels(content, "shape.zip") == [None, None]
+
+
+def test_empty_label_values_become_none():
+    content = _zipped_shapefile(
+        {"nome": ["A", None, ""]}, [_square(0), _square(2), _square(4)]
+    )
+
+    assert _labels(content, "shape.zip") == ["A", None, None]
+
+
+def test_whole_number_labels_drop_the_decimal():
+    content = _zipped_shapefile({"piquete": [1.0, 2.0]}, [_square(0), _square(2)])
+
+    assert _labels(content, "shape.zip") == ["1", "2"]
+
+
+def test_multipart_feature_repeats_its_label_per_part():
+    from shapely.geometry import MultiPolygon
+
+    content = _zipped_shapefile(
+        {"nome": ["Duplo", "Simples"]},
+        [MultiPolygon([_square(0), _square(3)]), _square(6)],
+    )
+
+    assert _labels(content, "shape.zip") == ["Duplo", "Duplo", "Simples"]
+
+
+def test_polygon_labels_match_polygon_count():
+    parsed = json.loads(convert_geo_file_to_geojson(_KML.encode(), "map.kml"))
+    properties = parsed["features"][0]["properties"]
+
+    assert len(properties["polygon_labels"]) == properties["polygon_count"]

@@ -8,9 +8,11 @@ formats
     - ``.kmz`` / ``.kml``
     - ``.geojson`` / ``.json`` (pass-through)
 
-The output is always a GeoJSON ``FeatureCollection`` with a single feature
-whose geometry is a ``Polygon`` (one polygon) or ``MultiPolygon`` (several
-polygons), reprojected to EPSG:4326.
+The output is always a GeoJSON ``FeatureCollection`` reprojected to EPSG:4326.
+A single layer produces a ``Polygon`` or ``MultiPolygon``. Several layers are
+preserved as a ``GeometryCollection`` of per-layer ``MultiPolygon`` geometries
+(the valid GeoJSON "multipolygon of multipolygons" form). Polygon labels are
+preserved per layer.
 
 Depends on the optional ``geo`` extra (geopandas, shapely, pyproj, rarfile);
 ``geopandas_import_available()`` lets callers degrade gracefully when it is
@@ -31,18 +33,59 @@ import tempfile
 import zipfile
 from datetime import datetime
 from pathlib import Path
-from typing import List, Union
+from typing import Any, List, Optional, Union
 
 from semente.logging import log_error, log_warning
 
 _HECTARES_PER_SQUARE_METER = 1.0 / 10_000.0
 _WGS84_EPSG = 4326
 
-# Extensions accepted at intake and converted here.
-SUPPORTED_EXTENSIONS = {".zip", ".rar", ".kmz", ".kml", ".geojson", ".json"}
+# Extensions accepted at intake and converted here. Shapefile components are
+# accepted so intake can return the explicit "send a .zip/.rar" message.
+SUPPORTED_EXTENSIONS = {
+    ".zip",
+    ".rar",
+    ".kmz",
+    ".kml",
+    ".geojson",
+    ".json",
+    ".gpkg",
+    ".shp",
+    ".shx",
+    ".dbf",
+    ".prj",
+    ".cpg",
+}
+
+SHAPEFILE_EXTENSIONS = {".shp", ".shx", ".dbf", ".prj", ".cpg"}
 
 # Vector extensions looked up inside archives.
 _ARCHIVE_VECTOR_EXTENSIONS = {".shp", ".kml", ".geojson", ".json", ".gpkg"}
+
+# Attribute columns (case-insensitive, in priority order) that may carry the
+# name of each polygon in the source file.
+_LABEL_COLUMNS = ("name", "nome", "piquete", "label")
+
+# Placeholder used while extracting pasted GeoJSON; the harness replaces it
+# with the final <geo_input id="..."/> marker.
+GEO_INPUT_PLACEHOLDER = "{{GEO_INPUT}}"
+
+GEOJSON_TYPES = {
+    "FeatureCollection",
+    "Feature",
+    "GeometryCollection",
+    "Point",
+    "MultiPoint",
+    "LineString",
+    "MultiLineString",
+    "Polygon",
+    "MultiPolygon",
+}
+
+_GEOJSON_START_RE = re.compile(r'\{\s*"')
+_GEOJSON_MAX_OBJECTS = 20
+_GEOJSON_MAX_CANDIDATES = 200
+_GEOJSON_MAX_CHARS = 10_000_000
 
 
 class GeoFileError(ValueError):
@@ -51,6 +94,148 @@ class GeoFileError(ValueError):
 
 class UnsupportedFormatError(GeoFileError):
     """Raised when the file format is not a supported geo-intake format."""
+
+
+def is_geojson_object(value: Any) -> bool:
+    """Whether ``value`` is a structurally valid GeoJSON object."""
+    if not isinstance(value, dict):
+        return False
+    geojson_type = value.get("type")
+    if geojson_type not in GEOJSON_TYPES:
+        return False
+    if geojson_type == "FeatureCollection":
+        return isinstance(value.get("features"), list)
+    if geojson_type == "Feature":
+        return "geometry" in value
+    if geojson_type == "GeometryCollection":
+        return isinstance(value.get("geometries"), list)
+    return "coordinates" in value
+
+
+def parse_geojson_object(value: Union[dict, bytes, bytearray, str]) -> dict:
+    """Parse a dict/bytes/str payload into a validated GeoJSON object.
+
+    Raises:
+        UnsupportedFormatError: When the payload is not valid GeoJSON.
+    """
+    if isinstance(value, dict):
+        obj = value
+    elif isinstance(value, (bytes, bytearray)):
+        try:
+            obj = json.loads(bytes(value).decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise UnsupportedFormatError(
+                "The content is not valid GeoJSON."
+            ) from error
+    elif isinstance(value, str):
+        try:
+            obj = json.loads(value)
+        except json.JSONDecodeError as error:
+            raise UnsupportedFormatError(
+                "The content is not valid GeoJSON."
+            ) from error
+    else:
+        raise UnsupportedFormatError("Unsupported GeoJSON payload.")
+
+    if not is_geojson_object(obj):
+        raise UnsupportedFormatError(
+            "The JSON is not a GeoJSON object "
+            "(FeatureCollection, Feature or geometry)."
+        )
+    return obj
+
+
+def _find_json_object_end(text: str, start: int) -> Optional[int]:
+    """Index just after the balanced JSON object beginning at ``start``."""
+    depth = 0
+    in_string = False
+    escape = False
+    for index in range(start, len(text)):
+        character = text[index]
+        if in_string:
+            if escape:
+                escape = False
+            elif character == "\\":
+                escape = True
+            elif character == '"':
+                in_string = False
+            continue
+        if character == '"':
+            in_string = True
+        elif character == "{":
+            depth += 1
+        elif character == "}":
+            depth -= 1
+            if depth == 0:
+                return index + 1
+    return None
+
+
+def _fence_span(text: str, start: int, end: int) -> tuple[int, int]:
+    """Expand a JSON span to the surrounding Markdown code fence, if any."""
+    opening = text.rfind("```", 0, start)
+    if opening == -1:
+        return start, end
+    closing = text.find("```", end)
+    if closing == -1:
+        return start, end
+    return opening, closing + 3
+
+
+def extract_geojson_from_text(text: str) -> tuple[str, list[dict]]:
+    """Extract pasted GeoJSON objects from user text.
+
+    Returns:
+        Tuple ``(cleaned_text, objects)``. Every extracted object is replaced
+        by ``GEO_INPUT_PLACEHOLDER`` so the caller can insert the final
+        ``<geo_input id="..."/>`` marker once the GeoInput id is known.
+    """
+    if not text or len(text) > _GEOJSON_MAX_CHARS:
+        return text, []
+
+    found: list[tuple[int, int, dict]] = []
+    candidates = 0
+    for match in _GEOJSON_START_RE.finditer(text):
+        start = match.start()
+        if any(existing_start <= start < existing_end for existing_start, existing_end, _ in found):
+            continue
+        candidates += 1
+        if candidates > _GEOJSON_MAX_CANDIDATES:
+            break
+        end = _find_json_object_end(text, start)
+        if end is None:
+            continue
+        try:
+            obj = json.loads(text[start:end])
+        except json.JSONDecodeError:
+            continue
+        if not is_geojson_object(obj):
+            continue
+        found.append((start, end, obj))
+        if len(found) >= _GEOJSON_MAX_OBJECTS:
+            break
+
+    if not found:
+        return text, []
+
+    # Expand each span to its Markdown fence, then merge overlaps. Two
+    # GeoJSON objects in one fence become one placeholder (only one GeoInput
+    # is supported per run); separate objects keep separate placeholders.
+    spans = sorted(_fence_span(text, start, end) for start, end, _ in found)
+    merged: list[tuple[int, int]] = []
+    for span_start, span_end in spans:
+        if merged and span_start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], span_end))
+        else:
+            merged.append((span_start, span_end))
+
+    cleaned = text
+    for span_start, span_end in reversed(merged):
+        cleaned = (
+            cleaned[:span_start] + GEO_INPUT_PLACEHOLDER + cleaned[span_end:]
+        )
+
+    return cleaned, [obj for _, _, obj in found]
 
 
 def geopandas_import_available() -> bool:
@@ -118,6 +303,10 @@ def _sniff_extension(content: bytes) -> str | None:
         return ".zip"
     if content.startswith(_RAR_MAGIC):
         return ".rar"
+    if content.startswith(b"SQLite format 3\x00") and content[68:72] == b"GPKG":
+        return ".gpkg"
+    if content[:4] == b"\x00\x00\x27\x0a":
+        return ".shp"
     head = content[:512].lstrip()
     if head.startswith(b"<?xml") or head.startswith(b"<kml"):
         return ".kml"
@@ -194,13 +383,19 @@ def _safe_polygons(geometry) -> List["Polygon"]:  # noqa: F821
         return []
 
 
-def _read_layers(path: Path, driver: str | None = None) -> List["gpd.GeoDataFrame"]:  # noqa: F821
-    """Reads every vector layer of ``path`` (KML folders become layers)."""
+def _read_layers(
+    path: Path, driver: str | None = None
+) -> List[tuple[str, Optional[str], "gpd.GeoDataFrame"]]:  # noqa: F821
+    """Reads every vector layer of ``path`` (KML folders become layers).
+
+    Returns ``(source_file, layer_name, GeoDataFrame)`` triples so the
+    converter can preserve layer boundaries in the output GeoJSON.
+    """
     import geopandas as gpd
 
-    dataframes: List[gpd.GeoDataFrame] = []
+    layers: List[tuple[str, Optional[str], gpd.GeoDataFrame]] = []
     try:
-        layer_names = list(gpd.list_layers(path)["name"])
+        layer_names = [str(name) for name in gpd.list_layers(path)["name"]]
     except Exception:
         layer_names = [None]
 
@@ -216,17 +411,19 @@ def _read_layers(path: Path, driver: str | None = None) -> List["gpd.GeoDataFram
 
         if gdf is None or gdf.empty:
             continue
-        dataframes.append(gdf)
+        layers.append((path.name, layer_name, gdf))
 
-    if not dataframes:
+    if not layers:
         raise GeoFileError(
             f"Could not read any layer from file {path.name}. "
             "Check that the file is intact."
         )
-    return dataframes
+    return layers
 
 
-def _read_vector_file(path: Path) -> List["gpd.GeoDataFrame"]:  # noqa: F821
+def _read_vector_file(
+    path: Path,
+) -> List[tuple[str, Optional[str], "gpd.GeoDataFrame"]]:  # noqa: F821
     """Reads a single vector file, choosing the driver by extension."""
     suffix = path.suffix.lower()
 
@@ -281,8 +478,10 @@ def _extract_archive(content: bytes, filename: str, destination: Path) -> None:
         ) from error
 
 
-def _collect_dataframes(content: bytes, filename: str, workdir: Path) -> List["gpd.GeoDataFrame"]:  # noqa: F821
-    """Loads all vector dataframes contained in the uploaded file."""
+def _collect_dataframes(
+    content: bytes, filename: str, workdir: Path
+) -> List[tuple[str, Optional[str], "gpd.GeoDataFrame"]]:  # noqa: F821
+    """Loads all vector layers contained in the uploaded file."""
     suffix = Path(filename).suffix.lower()
 
     if suffix in (".zip", ".rar"):
@@ -299,17 +498,17 @@ def _collect_dataframes(content: bytes, filename: str, workdir: Path) -> List["g
                 "Send a .zip/.rar with the shapefile files."
             )
 
-        dataframes: List[gpd.GeoDataFrame] = []
+        layers: List[tuple[str, Optional[str], gpd.GeoDataFrame]] = []
         for vector_file in vector_files:
             try:
-                dataframes.extend(_read_vector_file(vector_file))
+                layers.extend(_read_vector_file(vector_file))
             except GeoFileError:
                 continue
-        if not dataframes:
+        if not layers:
             raise GeoFileError(
                 "Could not read the vector files contained in the uploaded file."
             )
-        return dataframes
+        return layers
 
     file_path = workdir / filename
     file_path.write_bytes(content)
@@ -336,12 +535,38 @@ def _normalize_layer(gdf: "gpd.GeoDataFrame") -> "gpd.GeoDataFrame":  # noqa: F8
     return gdf
 
 
-def convert_geo_file_to_geojson(content: bytes, filename: str) -> bytes:
-    """Converts any supported geospatial document to a single-geometry GeoJSON.
+def _find_label_column(gdf: "gpd.GeoDataFrame") -> Optional[str]:  # noqa: F821
+    """Returns the column holding the polygon names, or None when absent."""
+    by_lower = {str(column).lower(): column for column in gdf.columns}
+    for candidate in _LABEL_COLUMNS:
+        if candidate in by_lower:
+            return by_lower[candidate]
+    return None
 
-    All polygonal parts found across every feature/layer are merged into one
-    geometry: a ``Polygon`` when there is a single part, otherwise a
-    ``MultiPolygon``.
+
+def _clean_label(value) -> Optional[str]:
+    """Normalizes a source attribute value to a usable label (or None)."""
+    if value is None:
+        return None
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    text = str(value).strip()
+    if not text or text.lower() in ("nan", "none"):
+        return None
+    return text
+
+
+def convert_geo_file_to_geojson(content: bytes, filename: str) -> bytes:
+    """Converts any supported geospatial document to topology-preserving GeoJSON.
+
+    - One layer with one polygonal part -> a ``Polygon``.
+    - One layer with several parts -> a ``MultiPolygon``.
+    - Several layers -> a ``GeometryCollection`` of per-layer
+      ``MultiPolygon`` geometries inside a single Feature (a valid
+      "multipolygon of multipolygons" representation).
+
+    Polygon labels are preserved per layer and stay aligned with the polygon
+    parts.
 
     Args:
         content: Raw bytes of the uploaded file.
@@ -354,49 +579,104 @@ def convert_geo_file_to_geojson(content: bytes, filename: str) -> bytes:
         GeoFileError: When the file cannot be read or contains no polygon.
     """
     import geopandas  # noqa: F401
-    import shapely
-    from shapely.geometry import MultiPolygon, Polygon, mapping
+    from shapely.geometry import GeometryCollection, MultiPolygon, Polygon, mapping
 
     suffix = Path(filename or "").suffix.lower()
+    if suffix in SHAPEFILE_EXTENSIONS:
+        raise GeoFileError(
+            "Shapefile files (.shp/.shx/.dbf/.prj/.cpg) must be sent inside a "
+            ".zip or .rar together with all shapefile components."
+        )
     if suffix not in SUPPORTED_EXTENSIONS:
         raise UnsupportedFormatError(
             f"Unsupported format ({suffix or 'unknown'}). "
-            "Send a .zip, .rar, .kmz, .kml or .geojson file."
+            "Send a .zip, .rar, .kmz, .kml, .geojson or .gpkg file."
         )
 
     with tempfile.TemporaryDirectory(prefix="geojson_io_") as tmp:
-        dataframes = _collect_dataframes(content, filename, Path(tmp))
+        layers = _collect_dataframes(content, filename, Path(tmp))
 
-    polygons: List[Polygon] = []
-    for gdf in dataframes:
+    layer_geometries: List[Union[Polygon, MultiPolygon]] = []
+    layer_source_files: List[str] = []
+    layer_names: List[Optional[str]] = []
+    layer_polygon_counts: List[int] = []
+    layer_labels: List[List[Optional[str]]] = []
+
+    for source_file, layer_name, gdf in layers:
+        polygons: List[Polygon] = []
+        labels: List[Optional[str]] = []
         try:
-            for geometry in _normalize_layer(gdf).geometry:
-                polygons.extend(_safe_polygons(geometry))
+            layer = _normalize_layer(gdf)
+            label_column = _find_label_column(layer)
+            for index, geometry in enumerate(layer.geometry):
+                parts = _safe_polygons(geometry)
+                label = (
+                    _clean_label(layer[label_column].iloc[index])
+                    if label_column
+                    else None
+                )
+                polygons.extend(parts)
+                labels.extend([label] * len(parts))
         except Exception as error:
-            log_error(f"geojson_io: failed processing layer of {filename}: {error}")
+            log_error(
+                f"geojson_io: failed processing layer {layer_name} of "
+                f"{source_file}: {error}"
+            )
+            continue
 
-    if not polygons:
+        if not polygons:
+            continue
+
+        if len(polygons) == 1:
+            layer_geometry: Union[Polygon, MultiPolygon] = polygons[0]
+        else:
+            layer_geometry = MultiPolygon(polygons)
+
+        layer_geometries.append(layer_geometry)
+        layer_source_files.append(source_file)
+        layer_names.append(layer_name)
+        layer_polygon_counts.append(len(polygons))
+        layer_labels.append(labels)
+
+    if not layer_geometries:
         raise GeoFileError(
             "No polygon was found in the uploaded file. "
             "Only files with polygons are accepted (property boundaries or paddocks)."
         )
 
-    geometry: Union[Polygon, MultiPolygon]
-    if len(polygons) == 1:
-        geometry = polygons[0]
+    if len(layer_geometries) == 1:
+        feature_geometry: Any = layer_geometries[0]
+        properties = {
+            "source_file": layer_source_files[0],
+            "layer": layer_names[0],
+            "polygon_count": layer_polygon_counts[0],
+            "polygon_labels": layer_labels[0],
+        }
     else:
-        geometry = MultiPolygon(polygons)
+        # GeoJSON has no MultiPolygon<MultiPolygon>; a GeometryCollection of
+        # per-layer MultiPolygons is the standard nested representation.
+        multi_polygons = [
+            geometry
+            if isinstance(geometry, MultiPolygon)
+            else MultiPolygon([geometry])
+            for geometry in layer_geometries
+        ]
+        feature_geometry = GeometryCollection(multi_polygons)
+        properties = {
+            "source_file": filename,
+            "source_files": layer_source_files,
+            "layer_names": layer_names,
+            "polygon_counts": layer_polygon_counts,
+            "polygon_labels": layer_labels,
+        }
 
     feature_collection = {
         "type": "FeatureCollection",
         "features": [
             {
                 "type": "Feature",
-                "properties": {
-                    "source_file": filename,
-                    "polygon_count": len(polygons),
-                },
-                "geometry": mapping(geometry),
+                "properties": properties,
+                "geometry": mapping(feature_geometry),
             }
         ],
     }
