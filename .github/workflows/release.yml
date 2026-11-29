@@ -1,0 +1,235 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Tag and publish
+    # Never react to the bot's own release commit (defensive: GITHUB_TOKEN pushes
+    # do not trigger workflows, but a PAT-based push would).
+    if: "${{ github.event.head_commit != null && !startsWith(github.event.head_commit.message, 'chore(release):') }}"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out main with full history and tags
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Read the release marker and notes
+        id: marker
+        env:
+          MESSAGE: ${{ github.event.head_commit.message }}
+          NOTES_FILE: ${{ runner.temp }}/release-notes.md
+        run: |
+          set -euo pipefail
+          python3 - "$NOTES_FILE" <<'PY'
+          import os
+          import re
+          import sys
+
+          notes_path = sys.argv[1]
+          message = os.environ.get("MESSAGE", "").replace("\r\n", "\n")
+
+          # Drop HTML comments first so examples inside the PR template cannot
+          # be mistaken for the real marker.
+          clean = re.sub(r"(?s)<!--.*?-->", "", message)
+
+          marker = re.search(
+              r"(?im)^[ \t]*(major|minor|patch)[ \t]*:[ \t]*(\S.*)$",
+              clean,
+          )
+          if marker is None:
+              print(
+                  "::error::No release marker (major:, minor: or patch:) was "
+                  "found in the merge commit message."
+              )
+              print(
+                  "::error::A push bypassed the 'Validate PR title' check. "
+                  "Rewrite the commit/PR title, e.g. 'patch: Fix typo', and re-run."
+              )
+              sys.exit(1)
+
+          bump = marker.group(1).lower()
+          summary = marker.group(2).strip()
+
+          section = re.search(
+              r"(?ims)^##[ \t]*Release notes[ \t]*\n(.*?)(?=^##[ \t]|\Z)",
+              clean,
+          )
+          notes = section.group(1).strip() if section else ""
+          notes = re.sub(r"(?s)<!--.*?-->", "", notes).strip()
+          notes = notes or summary
+
+          with open(notes_path, "w", encoding="utf-8") as fh:
+              fh.write(notes.rstrip() + "\n")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"bump={bump}\n")
+              fh.write(f"summary={summary}\n")
+
+          print(f"Bump: {bump}")
+          print(f"Summary: {summary}")
+          PY
+
+      - name: Compute the next version
+        id: version
+        env:
+          BUMP: ${{ steps.marker.outputs.bump }}
+        run: |
+          set -euo pipefail
+          LATEST="$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || echo v0.0.0)"
+          echo "Latest tag: $LATEST"
+          python3 - "$LATEST" "$BUMP" >> "$GITHUB_OUTPUT" <<'PY'
+          import re
+          import sys
+
+          latest, bump = sys.argv[1], sys.argv[2]
+          match = re.match(r"^v?(\d+)\.(\d+)\.(\d+)", latest)
+          if match is None:
+              sys.exit(f"cannot parse a semver tag from {latest!r}")
+
+          major, minor, patch = (int(part) for part in match.groups())
+          if bump == "major":
+              major, minor, patch = major + 1, 0, 0
+          elif bump == "minor":
+              minor, patch = minor + 1, 0
+          elif bump == "patch":
+              patch += 1
+          else:
+              sys.exit(f"unknown bump type {bump!r}")
+
+          print(f"version={major}.{minor}.{patch}")
+          print(f"tag=v{major}.{minor}.{patch}")
+          PY
+
+      - name: Detect the current state
+        id: state
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+          ORIGIN_PYPROJECT: ${{ runner.temp }}/origin-pyproject.toml
+        run: |
+          set -euo pipefail
+          git fetch --force origin main
+
+          tag_exists=false
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            tag_exists=true
+          fi
+
+          already_built=false
+          if git show origin/main:pyproject.toml > "$ORIGIN_PYPROJECT" 2>/dev/null; then
+            if grep -qx "version = \"$VERSION\"" "$ORIGIN_PYPROJECT"; then
+              already_built=true
+            fi
+          fi
+
+          echo "tag_exists=$tag_exists" >> "$GITHUB_OUTPUT"
+          echo "already_built=$already_built" >> "$GITHUB_OUTPUT"
+          echo "tag_exists=$tag_exists already_built=$already_built"
+
+      - name: Bump the version files
+        if: steps.state.outputs.tag_exists != 'true' && steps.state.outputs.already_built != 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import pathlib
+          import re
+
+          version = os.environ["VERSION"]
+
+          def bump(path, pattern):
+              file = pathlib.Path(path)
+              text = file.read_text(encoding="utf-8")
+              new_text, count = pattern.subn(
+                  lambda match: match.group(1) + f'"{version}"', text, count=1
+              )
+              if count != 1:
+                  raise SystemExit(f"expected exactly one version line in {path}, found {count}")
+              file.write_text(new_text, encoding="utf-8")
+
+          bump("pyproject.toml", re.compile(r'(?m)^(version\s*=\s*)"[^"]*"'))
+          bump("semente/__init__.py", re.compile(r'(?m)^(__version__\s*=\s*)"[^"]*"'))
+          bump(
+              "uv.lock",
+              re.compile(
+                  r'(?ms)(\[\[package\]\]\nname = "semente-agents"\nversion = )"[^"]*"'
+              ),
+          )
+          print(f"Version files set to {version}")
+          PY
+
+          if git diff --quiet -- pyproject.toml semente/__init__.py uv.lock; then
+            echo "::error::Version files were not updated"
+            exit 1
+          fi
+
+      - name: Commit and push the bump
+        if: steps.state.outputs.tag_exists != 'true' && steps.state.outputs.already_built != 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add pyproject.toml semente/__init__.py uv.lock
+          git commit -m "chore(release): $VERSION"
+
+          pushed=0
+          for attempt in 1 2 3; do
+            if git push origin HEAD:main; then
+              pushed=1
+              break
+            fi
+            echo "Push rejected (attempt $attempt); rebasing on origin/main"
+            git pull --rebase origin main
+          done
+          if [ "$pushed" -ne 1 ]; then
+            echo "::error::Could not push the release commit to main"
+            exit 1
+          fi
+
+      - name: Tag and push the tag
+        if: steps.state.outputs.tag_exists != 'true'
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          # On a retry the bump commit may already be on main; tag that commit
+          # instead of creating a second, identical one.
+          if [ "${{ steps.state.outputs.already_built }}" = "true" ]; then
+            git checkout --detach origin/main
+          fi
+
+          git tag -a "$TAG" -m "$TAG"
+          git push origin "$TAG"
+
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          NOTES_FILE: ${{ runner.temp }}/release-notes.md
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; nothing to do."
+            exit 0
+          fi
+          gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "$NOTES_FILE"

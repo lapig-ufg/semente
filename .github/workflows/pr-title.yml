@@ -1,0 +1,40 @@
+name: PR Title
+
+on:
+  pull_request:
+    types:
+      - opened
+      - edited
+      - reopened
+      - synchronize
+      - ready_for_review
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  validate-title:
+    # Keep this name stable: it is the status check required by the `main` ruleset.
+    name: Validate PR title
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the release marker
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          set -euo pipefail
+          shopt -s nocasematch
+
+          if [[ "$TITLE" =~ ^(major|minor|patch):[[:space:]]+[^[:space:]].*$ ]]; then
+            echo "PR title is valid: $TITLE"
+            exit 0
+          fi
+
+          echo "::error::PR title must start with 'major:', 'minor:' or 'patch:' followed by a summary."
+          echo "   Received: $TITLE"
+          echo "   Example:  minor: Add release automation"
+          echo ""
+          echo "   major -> X+1.0.0 | minor -> X.Y+1.0 | patch -> X.Y.Z+1"
+          exit 1
