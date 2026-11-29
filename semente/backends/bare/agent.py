@@ -54,7 +54,7 @@ from semente.backends.bare.metrics import AgentMetrics
 from semente.backends.bare.providers import GenerateResult, GeminiProvider, Provider, ToolCall
 from semente.backends.toolkit import StateContext, expand_tools, new_media_bag, run_tool
 from semente.skills import Skills
-from semente.tools.types import Tool
+from semente.tools.types import Input, Tool
 
 _MAX_TOOL_ITERATIONS = 10  # ponytail: cap the loop; raise if a domain needs more
 
@@ -284,11 +284,19 @@ class MyAgent:
     def run(self, input: AgentInput) -> AgentTurn:
         """Framework run primitive — the single entry point.
 
-        One ``AgentInput`` in (text + images + audio + files + state), one
-        ``AgentTurn`` out (text + media + metrics). Media go to the model
-        on the first round; files also ride to tools declaring ``files``.
+        One ``AgentInput`` in (text + images + audio + files + state + the
+        tool-facing ``run_input``), one ``AgentTurn`` out (text + media +
+        metrics). Media go to the model on the first round; files also ride
+        to tools declaring ``files``, and the complete ``Input`` is available
+        as ``run_context.input``.
         """
-        ctx = StateContext(input.session_state or {}, input.user_id)
+        run_input = input.run_input or Input(
+            input=input.text or "",
+            images=list(input.images or []),
+            audios=list(input.audio or []),
+            files=list(input.files or []),
+        )
+        ctx = StateContext(input.session_state or {}, input.user_id, run_input)
         media_bag = new_media_bag()
         text, metrics = self._execute(input, ctx, media_bag)
         return AgentTurn(

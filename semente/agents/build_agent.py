@@ -46,6 +46,12 @@ def context_blocks(session_state) -> str:
             f"<conversation_summary>\n{conversation_summary}\n</conversation_summary>"
         )
 
+    geo_input_context = session_state.get("geo_input_context") or ""
+    if geo_input_context:
+        parts.append(
+            f"<geo_input_context>\n{geo_input_context}\n</geo_input_context>"
+        )
+
     return "\n".join(parts)
 
 

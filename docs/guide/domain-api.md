@@ -7,7 +7,7 @@ Semente is the only module that touches the engine.
 ## Imports
 
 ```python
-from semente import tool, ToolResult, Image, Video, File, Audio, Calculator
+from semente import tool, ToolResult, Image, Video, File, Audio, GeoInput, Input, Calculator
 from semente.context import Context as RunContext
 from semente.logging import log_debug, log_info, log_warning, log_error
 from semente.knowledge import Knowledge, GeminiEmbedder, PgVector, ChromaDb, RecursiveChunking, Distance
@@ -49,7 +49,48 @@ def get_tools(run_context: RunContext):
     ...
 ```
 
-Available attributes: `session_state`, `user_id`, `messages`.
+Available attributes: `session_state`, `user_id`, `messages`, and `input`.
+
+`run_context.input` is the complete run input for every tool:
+
+```python
+@dataclass
+class Input:
+    input: str                       # cleaned/consolidated user text
+    images: list[Image]
+    videos: list[Video]
+    audios: list[Audio]
+    files: list[File]                # non-geospatial attachments only
+    geo: GeoInput | None             # one GeoInput per run for now
+```
+
+Tools can also declare a reserved `run_input: Input` parameter to receive the
+same object directly; it is hidden from the model schema, like `files` and
+`run_context`.
+
+## `GeoInput`
+
+Uploaded geospatial files (`.zip`/`.rar`, `.kmz`, `.kml`, `.gpkg`, `.geojson`)
+and GeoJSON pasted into the message are normalized into a `GeoInput`.
+Shapefiles must be sent inside a `.zip`/`.rar` together with their sidecars
+(`.shx`, `.dbf`, `.prj`, `.cpg`); a standalone `.shp` returns a user-facing
+error.
+
+```python
+from semente import GeoInput
+
+def register_property(run_input: Input):
+    geo: GeoInput | None = run_input.geo
+    if geo is None:
+        return "No geospatial input in this message."
+    return f"Processing {geo.id}: {geo.geojson['type']}"
+```
+
+The user text carries an identifier such as `<geo_input id="shape"/>`.
+`GeoInput.geojson` preserves layer topology: one layer becomes a `Polygon` or
+`MultiPolygon`; several layers become a `GeometryCollection` of per-layer
+`MultiPolygon`s. Feature properties keep layer names, polygon counts, and
+polygon labels.
 
 ## `ToolResult` and media types
 

@@ -184,11 +184,11 @@ if 'file_uploader_key' not in st.session_state:
     st.session_state.file_uploader_key = 0
 
 files_uploaded = st.file_uploader(
-    "Envie imagens/áudio/mapas (png, jpg, mp3, zip, kmz, kml, geojson, etc)",
+    "Envie imagens/áudio/mapas (png, jpg, mp3, zip, kmz, kml, gpkg, geojson, etc)",
     key=f"file_uploader_{st.session_state.file_uploader_key}",
     type=[
         "png", "jpg", "jpeg", "webp", "wav", "mp3", "mp4",
-        "zip", "rar", "kmz", "kml", "geojson", "json",
+        "zip", "rar", "kmz", "kml", "gpkg", "geojson", "json",
     ],
     accept_multiple_files=True,
 )
@@ -247,7 +247,7 @@ if user_query:
     geo_files = [
         File(content=f.getvalue(), name=f.name)
         for f in (files_uploaded or [])
-        if f.name.lower().endswith(('.zip', '.rar', '.kmz', '.kml', '.geojson', '.json'))
+        if f.name.lower().endswith(('.zip', '.rar', '.kmz', '.kml', '.gpkg', '.geojson', '.json'))
     ]
 
     with st.chat_message("assistant"):

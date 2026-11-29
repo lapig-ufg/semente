@@ -13,7 +13,16 @@ import json
 import math
 from typing import Callable
 
-from semente.tools.types import Audio, File, Image, Tool, ToolResult, Video
+from semente.tools.types import (
+    Audio,
+    File,
+    GeoInput,
+    Image,
+    Input,
+    Tool,
+    ToolResult,
+    Video,
+)
 
 __all__ = [
     "tool",
@@ -23,6 +32,8 @@ __all__ = [
     "Video",
     "File",
     "Audio",
+    "GeoInput",
+    "Input",
     "Calculator",
 ]
 

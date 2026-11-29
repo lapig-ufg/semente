@@ -72,6 +72,7 @@ engine-agnostic (`FallbackAgent` wraps any two `Agent` instances).
 | Multimodal input | ✓ | ✓ (images/audio) | ✓ (images/audio/files) |
 | Media output | ✓ | ✓ | ✓ |
 | Session state in tools | ✓ | ✓ (tool_context) | ✓ (StateContext) |
+| Run `Input` (text/media/files/GeoInput) in tools | ✓ | ✓ | ✓ |
 | Knowledge (KB search) | ✓ | ✓ (A-K) | planned (A-K) |
 | Tool hooks | ✓ | ✓ (A-H) | ✓ (A-H) |
 | Skills | ✓ | ✓ (A-S) | ✓ (A-S) |
