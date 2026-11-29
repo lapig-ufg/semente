@@ -3,6 +3,7 @@
 import json
 
 from semente import tool
+from semente.logging import log_info
 from semente.context import Context as RunContext
 
 
@@ -19,10 +20,7 @@ def print_geojson(run_context: RunContext) -> str:
     if geo is None:
         return "No GeoInput was found for this run."
 
-    print(
-        f"=== GeoInput id={geo.id} source={geo.source} "
-        f"filename={geo.filename} ===",
-        flush=True,
-    )
-    print(json.dumps(geo.geojson, indent=2, ensure_ascii=False), flush=True)
+    log_info(f"GeoInput id={geo.id} source={geo.source}", center=True)
+    payload = json.dumps(geo.geojson, indent=2, ensure_ascii=False)
+    log_info(f"{payload[:20]} ... {payload[-20:]}")
     return f"GeoJSON for '{geo.id}' printed to the terminal."

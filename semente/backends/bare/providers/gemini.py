@@ -13,9 +13,12 @@ and the model's turn is echoed back verbatim — preserving Gemini 3
 
 from __future__ import annotations
 
+from time import perf_counter
+
 from semente.backends.bare.providers.base import GenerateResult, Provider, ToolCall
 from semente.backends.toolkit import tool_schema
 from semente.configs.config import config
+from semente.logging import is_enabled, log_debug, log_error
 from semente.tools.types import Tool
 
 
@@ -142,12 +145,37 @@ class GeminiProvider(Provider):
             parts.extend(_media_parts(media))
             contents.append(Content(role="user", parts=parts))
 
-        resp = self._client.models.generate_content(
-            model=model,
-            contents=contents,
-            config=config,
-        )
-        return _parse_response(resp)
+        if is_enabled():
+            log_debug(
+                f"provider=gemini model={model} request contents={len(contents)} "
+                f"tools={len(tools or [])} media={len(media or [])} "
+                f"system={len(system or '')}c"
+            )
+        started = perf_counter()
+        try:
+            resp = self._client.models.generate_content(
+                model=model,
+                contents=contents,
+                config=config,
+            )
+        except Exception as error:
+            # The agent adapter logs the traceback; this line names the model
+            # and the request shape.
+            log_error(
+                f"provider=gemini model={model} request failed after "
+                f"{(perf_counter() - started) * 1000:.0f}ms "
+                f"contents={len(contents)} error={type(error).__name__}: {error}"
+            )
+            raise
+        result = _parse_response(resp)
+        if is_enabled():
+            log_debug(
+                f"provider=gemini model={model} response in "
+                f"{(perf_counter() - started) * 1000:.0f}ms "
+                f"text={len(result.text)}c calls={[c.name for c in result.tool_calls]} "
+                f"usage={result.usage or {}}"
+            )
+        return result
 
     def user_turn(self, message: str, media: list[dict] | None = None) -> Content:
         from google.genai.types import Content, Part

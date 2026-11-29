@@ -38,5 +38,5 @@ def generate_speech(text: str) -> ToolResult:
     try:
         return ToolResult(content="Audio generated successfully!", audios=[Audio(content=bytes(), transcript=text)])
     except Exception as e:
-        log_error(f"generate_speech: {e}")
+        log_error(f"generate_speech: {e}", exc_info=True)
         return ToolResult(content=f"Error generating audio: {str(e)}")

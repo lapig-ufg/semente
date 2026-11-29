@@ -51,7 +51,7 @@ def accept_terms_and_conditions(run_context: RunContext) -> str:
         )
     except Exception as e:
         db.rollback()
-        log_error(f"accept_terms_and_conditions: persistence error for user_id={user_id}: {e}")
+        log_error(f"accept_terms_and_conditions: persistence error for user_id={user_id}: {e}", exc_info=True)
         return get_tool_result_text(
             "onboarding_tools", "accept_terms_and_conditions", "error_persistence",
             error=str(e),

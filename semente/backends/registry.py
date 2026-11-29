@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 
 from semente.backends.base import EngineBackend
+from semente.logging import log_debug
 
 _pinned_engine: str | None = None
 
@@ -23,10 +24,24 @@ def set_engine(engine: str | None) -> None:
     """
     global _pinned_engine
     _pinned_engine = engine or None
+    log_debug(f"engine pinned: {_pinned_engine or '<unset>'}")
+
+
+def _resolve(engine: str | None) -> tuple[str, str]:
+    """Return ``(engine_name, resolution_source)`` for a backend request."""
+    if engine:
+        return engine, "explicit"
+    if _pinned_engine:
+        return _pinned_engine, "pinned"
+    env_engine = os.getenv("SEMENTE_ENGINE")
+    if env_engine:
+        return env_engine, "env"
+    return "agno", "default"
 
 
 def get_backend(engine: str | None = None) -> EngineBackend:
-    name = engine or _pinned_engine or os.getenv("SEMENTE_ENGINE", "agno")
+    name, source = _resolve(engine)
+    log_debug(f"backend engine={name} source={source}")
 
     if name == "agno":
         from semente.backends.agno import AgnoBackend

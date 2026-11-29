@@ -127,6 +127,20 @@ Calculator(exclude_tools=["is_prime", "factorial"])
 from semente.logging import log_debug, log_info, log_warning, log_error
 ```
 
+Every line starts with the time and a color-coded level label (`DEBUG`,
+`INFO`, `WARNING`, `ERROR`); extra lines of a multi-line message are indented
+under it. Pass `center=True` to center the message between `=` characters
+(`symbol` overrides the filler, e.g. `symbol="*"`):
+
+```python
+log_info("Generating speech", center=True)
+# 14:02:11 INFO     ============ Generating speech ============
+```
+
+Colors are enabled on a TTY; set `FORCE_COLOR=1` (or `SEMENTE_LOG_COLOR=1`) to
+force them, `NO_COLOR` to disable. `logs/errors.log` always keeps full
+timestamps and no ANSI codes.
+
 ## The guarantee
 
 `scripts/check_domain_purity.sh` fails CI if any `domain/` or `examples/`

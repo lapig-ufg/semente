@@ -63,10 +63,22 @@ def build_search_tool(kb: Knowledge):
         Returns:
             str: The relevant documents from the knowledge base.
         """
+        from time import perf_counter
+
+        started = perf_counter()
         try:
             docs = kb.search(query)
         except Exception as exc:
+            log_error(
+                f"knowledge search failed query={len(query)}c "
+                f"error={type(exc).__name__}: {exc}",
+                exc_info=True,
+            )
             return f"Error searching knowledge base: {type(exc).__name__}"
+        log_debug(
+            f"knowledge search query={len(query)}c hits={len(docs or [])} "
+            f"in {(perf_counter() - started) * 1000:.0f}ms"
+        )
         if not docs:
             return "No documents found"
         return yaml.dump(
@@ -126,7 +138,7 @@ def _build_pgvector(embedder, table_name: str, schema: str) -> PgVector:
             conn.execute(text("CREATE SCHEMA IF NOT EXISTS ai;"))
             vector_db.table.create(conn, checkfirst=True)
     except Exception as exc:
-        log_error(f"knowledge: failed to bootstrap vector DB schema: {exc}")
+        log_error(f"knowledge: failed to bootstrap vector DB schema: {exc}", exc_info=True)
 
     return vector_db
 
@@ -154,7 +166,7 @@ def _select_vector_db(embedder, table_name: str, collection: str) -> Any:
         try:
             return _build_pgvector(embedder, table_name, "ai")
         except Exception as exc:
-            log_error(f"knowledge: PgVector setup failed, falling back to ChromaDb: {exc}")
+            log_error(f"knowledge: PgVector setup failed, falling back to ChromaDb: {exc}", exc_info=True)
     return _build_chroma(embedder, collection)
 
 
@@ -216,7 +228,7 @@ def _get_indexed_source_hashes(vector_db) -> set[str]:
                 if value is not None:
                     hashes.add(value)
     except Exception as exc:
-        log_error(f"knowledge: failed to read indexed source hashes: {exc}")
+        log_error(f"knowledge: failed to read indexed source hashes: {exc}", exc_info=True)
     return hashes
 
 
@@ -246,7 +258,7 @@ def synchronize(kb: Knowledge, docs_dir: str | Path, excluded_files: set[str] | 
         try:
             file_hash = _compute_file_hash(md_file)
         except Exception as exc:
-            log_error(f"knowledge: failed to hash {md_file.name}: {exc}")
+            log_error(f"knowledge: failed to hash {md_file.name}: {exc}", exc_info=True)
             continue
         current_hashes.add(file_hash)
         hash_to_path[file_hash] = md_file
@@ -258,7 +270,7 @@ def synchronize(kb: Knowledge, docs_dir: str | Path, excluded_files: set[str] | 
             vector_db.delete_by_metadata({"source_content_hash": stale_hash})
             log_debug(f"knowledge: dropped stale hash {stale_hash}")
         except Exception as exc:
-            log_error(f"knowledge: failed to drop stale hash {stale_hash}: {exc}")
+            log_error(f"knowledge: failed to drop stale hash {stale_hash}: {exc}", exc_info=True)
 
     for new_hash in current_hashes - db_hashes:
         md_file = hash_to_path[new_hash]
@@ -271,4 +283,4 @@ def synchronize(kb: Knowledge, docs_dir: str | Path, excluded_files: set[str] | 
             )
             log_debug(f"knowledge: indexed {md_file.name} ({new_hash})")
         except Exception as exc:
-            log_error(f"knowledge: failed to index {md_file.name}: {exc}")
+            log_error(f"knowledge: failed to index {md_file.name}: {exc}", exc_info=True)

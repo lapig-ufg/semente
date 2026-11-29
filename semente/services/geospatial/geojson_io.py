@@ -620,7 +620,8 @@ def convert_geo_file_to_geojson(content: bytes, filename: str) -> bytes:
         except Exception as error:
             log_error(
                 f"geojson_io: failed processing layer {layer_name} of "
-                f"{source_file}: {error}"
+                f"{source_file}: {type(error).__name__}: {error}",
+                exc_info=True,
             )
             continue
 

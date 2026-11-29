@@ -33,7 +33,7 @@ def _persist_profile(user_id: str, **fields) -> bool:
         return True
     except Exception as e:
         db.rollback()
-        log_error(f"_persist_profile: failed for user_id={user_id}: {e}")
+        log_error(f"_persist_profile: failed for user_id={user_id}: {e}", exc_info=True)
         return False
     finally:
         db.close()
@@ -82,7 +82,7 @@ def update_persona_name(name: str, run_context: RunContext) -> str:
         log_debug(f"update_persona_name: name updated to {clean_name}")
         return f"Name updated successfully to: {clean_name}"
     except Exception as e:
-        log_error(f"update_persona_name: {e}")
+        log_error(f"update_persona_name: {e}", exc_info=True)
         return f"Error updating persona name: {str(e)}"
 
 
@@ -116,7 +116,7 @@ def update_persona_role(role: str, run_context: RunContext) -> str:
         log_debug(f"update_persona_role: role updated to {role}")
         return f"Professional role updated successfully to: {role}"
     except Exception as e:
-        log_error(f"update_persona_role: {e}")
+        log_error(f"update_persona_role: {e}", exc_info=True)
         return f"Error updating persona role: {str(e)}"
 
 
@@ -142,7 +142,7 @@ def update_persona_region(regionality: str, run_context: RunContext) -> str:
         log_debug(f"update_persona_region: regionality updated to {user_persona['regionality']}")
         return f"Regionality updated successfully to: {user_persona['regionality']}"
     except Exception as e:
-        log_error(f"update_persona_region: {e}")
+        log_error(f"update_persona_region: {e}", exc_info=True)
         return f"Error updating persona regionality: {str(e)}"
 
 
@@ -188,7 +188,7 @@ def create_persona_preference(key: str, description: str, run_context: RunContex
         log_debug(f"create_persona_preference: preference '{normalized_key}' registered")
         return f"New preference registered: {normalized_key.title()} -> {description}"
     except Exception as e:
-        log_error(f"create_persona_preference: {e}")
+        log_error(f"create_persona_preference: {e}", exc_info=True)
         return f"Error registering preference: {str(e)}"
 
 
@@ -228,7 +228,7 @@ def update_persona_preference(key: str, description: str, run_context: RunContex
         log_debug(f"update_persona_preference: preference '{normalized_key}' updated")
         return f"Preference '{normalized_key.title()}' updated successfully."
     except Exception as e:
-        log_error(f"update_persona_preference: {e}")
+        log_error(f"update_persona_preference: {e}", exc_info=True)
         return f"Error updating preference: {str(e)}"
 
 
@@ -261,5 +261,5 @@ def remove_persona_preference(key: str, run_context: RunContext) -> str:
         log_debug(f"remove_persona_preference: preference '{normalized_key}' removed")
         return f"Preference '{normalized_key.title()}' removed successfully."
     except Exception as e:
-        log_error(f"remove_persona_preference: {e}")
+        log_error(f"remove_persona_preference: {e}", exc_info=True)
         return f"Error removing preference: {str(e)}"
