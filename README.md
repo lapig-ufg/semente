@@ -149,6 +149,48 @@ Model config defaults to `.env` vars (`PRIMARY_MODEL_PROVIDER`,
 The `engine` field (or `SEMENTE_ENGINE` env var) swaps the agent engine — see
 [Engines](docs/guide/engines.md).
 
+## Contributing
+
+`main` only accepts changes through pull requests, and **every merge to `main`
+publishes a release**. The PR title therefore drives the next version number.
+
+### PR title
+
+Start the title with one of three markers (case-insensitive), followed by a
+space and a short summary:
+
+| Title | Next version |
+|---|---|
+| `major: Replace the workflow engine` | `X+1.0.0` |
+| `minor: Add the A2A channel` | `X.Y+1.0` |
+| `patch: Fix the CLI help typo` | `X.Y.Z+1` |
+
+The `Validate PR title` check fails on any other title and keeps the merge
+button disabled. Reviewers can still approve a malformed PR — the check gates
+merging, not reviewing.
+
+### Release notes
+
+Fill in the `## Release notes` section pre-filled by the PR template. Its
+bullets become the GitHub release body. If the section is empty, the text after
+the marker is used instead.
+
+### What happens on merge
+
+1. The **Release** workflow reads the marker from the merge commit message.
+2. It bumps `pyproject.toml`, `semente/__init__.py` and `uv.lock`, commits
+   `chore(release): X.Y.Z`, and pushes the tag `vX.Y.Z`.
+3. It publishes the GitHub release with your notes.
+
+Do not edit the version files by hand: the workflow owns them and rewrites
+them from the latest tag on every merge.
+
+### Merging
+
+Use **Create a merge commit** or **Squash and merge**. **Rebase and merge** is
+disabled because it drops the PR title from the commit on `main`, which is
+where the release workflow reads it.
+
 ## Documentation
 
 | Page | Content |
