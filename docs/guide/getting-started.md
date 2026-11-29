@@ -14,13 +14,12 @@ pip install semente-agents
 For geospatial domains, add the extras you need:
 
 ```bash
-pip install "semente-agents[gee,weather,knowledge]"
+pip install "semente-agents[geo,knowledge]"
 ```
 
 | Extra | Provides |
 |---|---|
-| `gee` | Earth Engine, DuckDB, GeoPandas, xarray, shapely |
-| `weather` | Open-Meteo forecast tools |
+| `geo` | GeoPandas, pyproj, shapely, rarfile (geospatial file intake) |
 | `knowledge` | PgVector (vector KB for the Q&A agent) |
 
 ## First run — the setup wizard
