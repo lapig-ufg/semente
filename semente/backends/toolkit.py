@@ -12,8 +12,10 @@ import inspect
 import json
 import types
 import typing
+from time import perf_counter
 from typing import Any
 
+from semente.logging import is_enabled, log_debug, log_error, short
 from semente.tools.types import Input, Tool, ToolResult
 
 
@@ -108,20 +110,34 @@ def build_hook_chain(func, hooks, has_run_context):
         return func(**args)
 
     chain = entrypoint
-    for hook in reversed(hooks):
+    for index, hook in enumerate(reversed(hooks)):
 
-        def make_wrapper(inner, hook):
+        def make_wrapper(inner, hook, index):
+            hook_name = getattr(hook, "hook_name", None) or getattr(
+                hook, "__name__", "hook"
+            )
+
             def wrapper(args, ctx):
+                continued = False
+
                 def next_func(**kwargs):
+                    nonlocal continued
+                    continued = True
                     return inner(kwargs, ctx)
 
                 # The rate-limit hook keys its cache on function_call.__name__.
                 next_func.__name__ = getattr(func, "__name__", "tool")
-                return hook(run_context=ctx, function_call=next_func, arguments=args)
+                output = hook(run_context=ctx, function_call=next_func, arguments=args)
+                if not continued:
+                    log_debug(
+                        f"tool={getattr(func, '__name__', 'tool')} "
+                        f"short-circuited by hook=#{index} {hook_name}"
+                    )
+                return output
 
             return wrapper
 
-        chain = make_wrapper(chain, hook)
+        chain = make_wrapper(chain, hook, index)
     return chain
 
 
@@ -153,6 +169,9 @@ def run_tool(
     effective_input = run_input if run_input is not None else getattr(ctx, "input", None)
     hooks = getattr(tool, "tool_hooks", None) or []
     chain = build_hook_chain(func, hooks, has_run_context)
+    # Model-visible arguments only: injected ``files``/``run_input`` may carry
+    # the whole run bundle (e.g. pasted GeoJSON) and must not be logged.
+    logged_args = args
     if wants_files:
         files = list(input_files) if input_files is not None else list(
             getattr(effective_input, "files", None) or []
@@ -160,7 +179,28 @@ def run_tool(
         args = {**args, "files": files}
     if wants_run_input:
         args = {**args, "run_input": effective_input or Input()}
-    return result_to_str(chain(args, ctx), media_bag)
+
+    name = getattr(tool, "name", None) or getattr(func, "__name__", "tool")
+    started = perf_counter()
+    if is_enabled():
+        log_debug(f"tool={name} start args={short(logged_args)} hooks={len(hooks)}")
+    try:
+        result = chain(args, ctx)
+    except Exception as error:
+        log_error(
+            f"tool={name} failed after {(perf_counter() - started) * 1000:.0f}ms "
+            f"args={short(logged_args)} error={type(error).__name__}: {error}"
+        )
+        raise
+    text = result_to_str(result, media_bag)
+    if is_enabled():
+        log_debug(
+            f"tool={name} ok in {(perf_counter() - started) * 1000:.0f}ms "
+            f"result={short(text)} "
+            f"media=img:{len(media_bag['images'])},aud:{len(media_bag['audios'])},"
+            f"file:{len(media_bag['files'])}"
+        )
+    return text
 
 
 def tool_schema(tool) -> dict:

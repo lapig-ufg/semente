@@ -97,15 +97,38 @@ class FallbackAgent:
     def __init__(self, primary: Agent, fallback: Agent):
         self.primary = primary
         self.fallback = fallback
+        self.name = getattr(primary, "name", "agent")
+        self.model = getattr(primary, "model", "default")
 
     def run(self, input: AgentInput) -> AgentTurn:
+        from time import perf_counter
+
+        from semente.logging import log_debug, log_error, log_info, log_warning
+
+        fallback_model = getattr(self.fallback, "model", "default")
+        started = perf_counter()
         try:
             return self.primary.run(input)
-        except Exception:
-            from semente.logging import log_warning
-
-            log_warning("primary model failed; retrying with fallback model")
-            return self.fallback.run(input)
+        except Exception as error:
+            log_warning(
+                f"agent={self.name} primary model={self.model} failed after "
+                f"{(perf_counter() - started) * 1000:.0f}ms "
+                f"({type(error).__name__}: {error}); retrying with fallback"
+            )
+            log_debug(f"agent={self.name} fallback model={fallback_model} start")
+            retry_started = perf_counter()
+            try:
+                turn = self.fallback.run(input)
+            except Exception:
+                log_error(
+                    f"agent={self.name} fallback model={fallback_model} also failed"
+                )
+                raise
+            log_info(
+                f"agent={self.name} fallback model={fallback_model} ok in "
+                f"{(perf_counter() - retry_started) * 1000:.0f}ms"
+            )
+            return turn
 
 
 class EngineBackend(ABC):

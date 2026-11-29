@@ -15,7 +15,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Optional
 
-from semente.logging import log_error
+from semente.logging import log_debug, log_error
 from semente.schemas.interaction_assessment import InteractionAssessment
 
 
@@ -64,14 +64,24 @@ class SessionStore:
         self.model = model
 
     def get(self, user_id: Optional[str], session_id: str) -> Optional[dict]:
+        from time import perf_counter
+
+        started = perf_counter()
         db = self.session_factory()
         try:
             query = db.query(self.model).filter(self.model.session_id == session_id)
             if user_id is not None:
                 query = query.filter(self.model.user_id == user_id)
             record = query.first()
+            elapsed = (perf_counter() - started) * 1000
             if record is None:
+                log_debug(f"session_store get miss in {elapsed:.0f}ms")
                 return None
+            log_debug(
+                f"session_store get hit in {elapsed:.0f}ms "
+                f"runs={len(record.runs or [])} "
+                f"state={'yes' if record.session_state else 'no'}"
+            )
             return {
                 "session_state": record.session_state or {},
                 "runs": record.runs or [],
@@ -81,6 +91,9 @@ class SessionStore:
                     else None
                 ),
             }
+        except Exception:
+            log_error("SessionStore.get failed", exc_info=True)
+            raise
         finally:
             db.close()
 
@@ -92,6 +105,9 @@ class SessionStore:
         runs: list,
         interaction_assessment: Optional[InteractionAssessment] = None,
     ) -> None:
+        from time import perf_counter
+
+        started = perf_counter()
         db = self.session_factory()
         try:
             record = db.query(self.model).filter(
@@ -109,14 +125,21 @@ class SessionStore:
                 else None
             )
             db.commit()
+            log_debug(
+                f"session_store save in {(perf_counter() - started) * 1000:.0f}ms "
+                f"runs={len(runs)}"
+            )
         except Exception as exc:
             db.rollback()
-            log_error(f"SessionStore.save failed: {exc}")
+            log_error(f"SessionStore.save failed: {type(exc).__name__}: {exc}", exc_info=True)
         finally:
             db.close()
 
     def list_sessions(self, user_id: str) -> list[str]:
         """Return session ids for a user, most recently updated first."""
+        from time import perf_counter
+
+        started = perf_counter()
         db = self.session_factory()
         try:
             records = (
@@ -125,6 +148,13 @@ class SessionStore:
                 .order_by(self.model.updated_at.desc())
                 .all()
             )
+            log_debug(
+                f"session_store list in {(perf_counter() - started) * 1000:.0f}ms "
+                f"user={user_id[:12]} sessions={len(records)}"
+            )
             return [r.session_id for r in records]
+        except Exception:
+            log_error("SessionStore.list_sessions failed", exc_info=True)
+            raise
         finally:
             db.close()

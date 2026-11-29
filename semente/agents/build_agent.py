@@ -15,6 +15,7 @@ from semente.backends.registry import get_backend
 from semente.configs.config import config
 from semente.configs.prompts import get_agent_config
 from semente.domain import DomainSpec
+from semente.logging import log_debug
 from semente.schemas.user_persona import UserPersona
 
 
@@ -138,6 +139,14 @@ def _with_skills(spec: AgentSpec) -> AgentSpec:
     return replace(spec, instructions=instructions, tools=tools)
 
 
+def _tools_summary(tools) -> str:
+    if callable(tools) and not isinstance(tools, (list, tuple)):
+        return "dynamic"
+    names = [getattr(t, "name", None) or getattr(t, "__name__", None) for t in tools or []]
+    names = [name for name in names if name]
+    return f"{len(list(tools or []))}" + (f" names={','.join(names)}" if names else "")
+
+
 def build_agent(domain_spec: DomainSpec, manifest: Any = None):
     """Assemble the single agent for a domain via the selected engine backend.
 
@@ -162,6 +171,13 @@ def build_agent(domain_spec: DomainSpec, manifest: Any = None):
 
     engine = getattr(manifest, "engine", None) if manifest else None
     backend = get_backend(engine)
+    log_debug(
+        f"build_agent name={spec.name} backend={backend.name} "
+        f"model={f'{spec.model.provider}/{spec.model.model_id}' if spec.model else 'default'} "
+        f"tools=[{_tools_summary(spec.tools)}] "
+        f"skills={'yes' if spec.skills is not None else 'no'} "
+        f"knowledge={'yes' if spec.knowledge is not None else 'no'}"
+    )
     primary = backend.build_agent(spec)
 
     fallback_spec = _resolve_fallback_model_spec(manifest)
@@ -172,5 +188,8 @@ def build_agent(domain_spec: DomainSpec, manifest: Any = None):
 
     from semente.backends.base import FallbackAgent
 
+    log_debug(
+        f"build_agent fallback model={fallback_spec.provider}/{fallback_spec.model_id}"
+    )
     fallback = backend.build_agent(replace(spec, model=fallback_spec))
     return FallbackAgent(primary, fallback)

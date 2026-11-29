@@ -53,6 +53,7 @@ from semente.backends.bare.media import to_wire_parts
 from semente.backends.bare.metrics import AgentMetrics
 from semente.backends.bare.providers import GenerateResult, GeminiProvider, Provider, ToolCall
 from semente.backends.toolkit import StateContext, expand_tools, new_media_bag, run_tool
+from semente.logging import log_debug, log_error, log_info, log_warning
 from semente.skills import Skills
 from semente.tools.types import Input, Tool
 
@@ -70,13 +71,21 @@ class MyAgent:
         tools: list[Tool] | Callable[[StateContext], list[Tool]] | None = None,
         events: EventBus | None = None,
         skills: Skills | Callable[..., Skills | None] | None = None,
+        name: str | None = None,
     ):
+        self.name = name or "bare-agent"
         self.instructions = instructions
         self.provider = provider or GeminiProvider(model_id=model_id)
         self.model_id = model_id or getattr(self.provider, "default_model", None)
         self.tools = tools
         self.events = events or EventBus()
         self.skills = skills
+
+    @property
+    def model(self) -> str:
+        """``provider/model`` label used by startup and run logs."""
+        provider = getattr(self.provider, "name", "provider")
+        return f"{provider}/{self.model_id or 'default'}"
 
     def subscribe(self, event: AgentEvents, handler: Callable) -> None:
         """Observe or customize runs — see ``events.py`` for payloads."""
@@ -97,8 +106,6 @@ class MyAgent:
         run). Errors degrade to no skills — the run must not crash on a
         bad factory.
         """
-        from semente.logging import log_warning
-
         raw = self.skills
         if callable(raw) and not isinstance(raw, Skills):
             try:
@@ -165,14 +172,30 @@ class MyAgent:
             system = system + "\n\n" + skills.get_system_prompt_snippet()
             resolved = resolved + skills.get_tools()
 
+        log_info(
+            f"agent={self.name} start provider={self.provider.name} "
+            f"model={self.model_id} input={len(message)}c "
+            f"tools={len(resolved)} media={len(media)} skills={skills is not None}"
+        )
+
         input_files = list(input.files or [])
         history: list = [self.provider.user_turn(message, media)]
         for round_no in range(_MAX_TOOL_ITERATIONS):
+            log_debug(
+                f"agent={self.name} round={round_no + 1} history={len(history)} "
+                f"tools={len(resolved)}"
+            )
             round_start = perf_counter()
             result = self.provider.generate(
                 system, history=history, model_id=self.model_id, tools=resolved or None
             )
-            metrics.record_round(usage=result.usage, round_duration=perf_counter() - round_start)
+            round_duration = perf_counter() - round_start
+            metrics.record_round(usage=result.usage, round_duration=round_duration)
+            log_debug(
+                f"agent={self.name} round={round_no + 1} done in {round_duration * 1000:.0f}ms "
+                f"text={len(result.text)}c calls={[c.name for c in result.tool_calls]} "
+                f"usage={result.usage or {}}"
+            )
             if result.turn is not None:
                 history.append(result.turn)
 
@@ -180,9 +203,10 @@ class MyAgent:
                 break  # final answer
 
             if round_no == _MAX_TOOL_ITERATIONS - 1:
-                from semente.logging import log_warning
-
-                log_warning("tool loop hit the iteration cap; returning last text")
+                log_warning(
+                    f"agent={self.name} tool loop hit the cap "
+                    f"({_MAX_TOOL_ITERATIONS} rounds); returning last text"
+                )
                 break
 
             messages.extend(
@@ -208,6 +232,13 @@ class MyAgent:
         messages.append(AgentMessage(role="assistant", content=result.text))
         self.events.emit(AgentEvents.AGENT_END, AgentEndEvent(messages=messages))
         metrics.finish()
+        log_info(
+            f"agent={self.name} done in {metrics.duration * 1000:.0f}ms "
+            f"rounds={metrics.provider_rounds} content={len(result.text)}c "
+            f"tool_calls={len(metrics.tools)} "
+            f"tokens={metrics.tokens.get('input_tokens', 0)}/"
+            f"{metrics.tokens.get('output_tokens', 0)}"
+        )
         return result.text, metrics
 
     def _run_one(
@@ -242,6 +273,10 @@ class MyAgent:
         executed = perf_counter()
         tool = next((t for t in tools if getattr(t, "name", None) == start.tool_name), None)
         if tool is None:
+            log_warning(
+                f"agent={self.name} unknown tool={start.tool_name} "
+                f"available={[getattr(t, 'name', '?') for t in tools]}"
+            )
             metrics.record_tool(start.tool_name, perf_counter() - executed, is_error=True)
             end = ToolExecutionEndEvent(
                 tool_call_id=call.id,
@@ -279,6 +314,7 @@ class MyAgent:
             instructions=spec.instructions,
             model_id=spec.model.model_id if spec.model else None,
             tools=spec.tools or None,
+            name=spec.name,
         )
 
     def run(self, input: AgentInput) -> AgentTurn:
@@ -290,6 +326,8 @@ class MyAgent:
         to tools declaring ``files``, and the complete ``Input`` is available
         as ``run_context.input``.
         """
+        from time import perf_counter
+
         run_input = input.run_input or Input(
             input=input.text or "",
             images=list(input.images or []),
@@ -298,7 +336,16 @@ class MyAgent:
         )
         ctx = StateContext(input.session_state or {}, input.user_id, run_input)
         media_bag = new_media_bag()
-        text, metrics = self._execute(input, ctx, media_bag)
+        started = perf_counter()
+        try:
+            text, metrics = self._execute(input, ctx, media_bag)
+        except Exception:
+            log_error(
+                f"agent={self.name} failed after "
+                f"{(perf_counter() - started) * 1000:.0f}ms",
+                exc_info=True,
+            )
+            raise
         return AgentTurn(
             content=text,
             images=media_bag["images"] or None,

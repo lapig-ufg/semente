@@ -323,11 +323,11 @@ async def _send_text(recipient: str, text: str, config: WhatsAppConfig, preview_
             response = await client.post(url, headers=headers, json=data)
             response.raise_for_status()
     except httpx.HTTPStatusError as e:
-        log_error(f"Failed to send WhatsApp text message: {e}")
+        log_error(f"Failed to send WhatsApp text message: {e}", exc_info=True)
         log_error(f"Error response: {e.response.text}")
         raise
     except Exception as e:
-        log_error(f"Unexpected error sending WhatsApp text message: {str(e)}")
+        log_error(f"Unexpected error sending WhatsApp text message: {str(e)}", exc_info=True)
         raise
 
 
@@ -361,11 +361,11 @@ async def _send_media(
             response = await client.post(url, headers=headers, json=data)
             response.raise_for_status()
     except httpx.HTTPStatusError as e:
-        log_error(f"Failed to send WhatsApp {media_type} message: {e}")
+        log_error(f"Failed to send WhatsApp {media_type} message: {e}", exc_info=True)
         log_error(f"Error response: {e.response.text}")
         raise
     except Exception as e:
-        log_error(f"Unexpected error sending WhatsApp {media_type} message: {str(e)}")
+        log_error(f"Unexpected error sending WhatsApp {media_type} message: {str(e)}", exc_info=True)
         raise
 
 

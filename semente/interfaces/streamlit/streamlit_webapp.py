@@ -11,6 +11,7 @@ from semente.configs.config import config
 from semente.interfaces.streamlit.debug_helpers import extract_workflow_debug_data, extract_session_state
 from semente.interfaces.streamlit.debug_panel import render_debug_panel
 from semente.core.harness import get_harness
+from semente.logging import log_debug, log_error
 
 st.set_page_config(page_title="Semente", page_icon="🌱")
 
@@ -25,7 +26,10 @@ def get_users():
     try:
         with open(DB_FILE, "r") as file:
             return json.load(file)
-    except:
+    except FileNotFoundError:
+        return []
+    except Exception:
+        log_error(f"could not read user db file={DB_FILE}", exc_info=True)
         return []
 
 def new_user(user_id, user_name):
@@ -218,6 +222,7 @@ def process_uploaded_files(uploaded_files) -> List[str]:
             with tempfile.NamedTemporaryFile(delete=False, suffix=f".{uploaded_file.name.split('.')[-1]}") as tmp_file:
                 tmp_file.write(uploaded_file.getvalue())
                 file_paths.append(tmp_file.name)
+    log_debug(f"streamlit uploads staged files={len(file_paths)}")
     return file_paths
 
 if user_query:
@@ -263,6 +268,7 @@ if user_query:
                 "user_id": st.session_state.session_id,
                 "session_id": st.session_state.session_id,
                 "stream": False,
+                "channel": "streamlit",
             }
 
             if image_path:
@@ -305,8 +311,7 @@ if user_query:
                 except Exception:
                     st.session_state.debug_session_state = debug_data.get("session_state", {})
             except Exception:
-                import traceback
-                traceback.print_exc()
+                log_error("streamlit debug-data extraction failed", exc_info=True)
 
             if response and response.images:
                 for img in response.images:
@@ -337,16 +342,17 @@ if user_query:
             message_placeholder.markdown(full_response)
 
         except Exception as e:
-            import traceback
-            traceback.print_exc()
+            log_error(
+                f"streamlit turn failed: {type(e).__name__}: {e}", exc_info=True
+            )
             st.error(f"Error processing: {e}")
             full_response = f"Sorry, an error occurred: {str(e)}"
         finally:
             for path in image_path:
                 try:
                     os.remove(path)
-                except:
-                    pass
+                except Exception:
+                    log_debug(f"temp file cleanup failed path={os.path.basename(path)}", exc_info=True)
 
     if full_response:
         new_message = {"role": "assistant", "content": full_response}

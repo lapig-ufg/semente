@@ -6,7 +6,7 @@ import wave
 from pathlib import Path
 from google import genai
 
-from semente.logging import log_debug, log_error
+from semente.logging import log_debug, log_error, log_info, log_warning
 from semente.tools.types import Audio
 
 
@@ -22,16 +22,22 @@ def generate_speech(text: str, user_id: str = "default") -> Audio:
     Returns:
         ToolResult: The result containing the message and the audio media.
     """
+    from time import perf_counter
+
+    model = os.getenv("TTS_MODEL", "gemini-3.1-flash-tts-preview")
+    started = perf_counter()
+    log_debug(
+        f"tts request model={model} text={len(text)}c user={user_id[:12]}",
+        center=True,
+    )
     try:
         client = genai.Client()
-        log_debug("Generating speech", center=True)
-        log_debug(text)
         
         # ponytail: TTS model + voice style are domain-tunable; model via env, prompt hardcoded for now.
         prompt = f"Say it in a simple and direct way, use a very light accent and the slang of the ag context: {text}"
         
         interaction = client.interactions.create(
-            model=os.getenv("TTS_MODEL", "gemini-3.1-flash-tts-preview"),
+            model=model,
             input=prompt,
             response_format={"type": "audio"},
             generation_config={
@@ -84,17 +90,34 @@ def generate_speech(text: str, user_id: str = "default") -> Audio:
                 file_path = ogg_path
 
                 result = Audio(filepath=str(file_path), mime_type="audio/ogg")
+                log_info(
+                    f"tts done in {(perf_counter() - started) * 1000:.0f}ms "
+                    f"model={model} text={len(text)}c "
+                    f"pcm={len(audio_bytes)}B path={file_path.name}"
+                )
 
                 return result
                 
             except ImportError:
-                log_error("pydub is not installed.")
+                log_error("tts conversion failed: pydub is not installed", exc_info=True)
                 
             except Exception as e:
-                log_error(f"Audio conversion failed: {e}.")
+                log_error(
+                    f"tts conversion failed: {type(e).__name__}: {e}", exc_info=True
+                )
+
+        else:
+            log_warning(
+                f"tts returned no audio model={model} text={len(text)}c "
+                f"in {(perf_counter() - started) * 1000:.0f}ms"
+            )
                     
     except Exception as e:
-        log_error(f"Audio generation failed: {e}.")
+        log_error(
+            f"tts generation failed model={model} text={len(text)}c: "
+            f"{type(e).__name__}: {e}",
+            exc_info=True,
+        )
     
     return None
         

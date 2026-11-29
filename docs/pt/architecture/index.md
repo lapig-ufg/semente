@@ -171,3 +171,9 @@ a variável de ambiente `SEMENTE_ENGINE` → padrão `agno`. Veja
 | CLI `semente` | `init`, `config`, `status`, `launch` | `launch streamlit` para a interface de chat de desenvolvimento; `launch --demo` para o agente de demonstração embutido |
 | `build_app(manifest_path)` | App ASGI FastAPI | Monta o webhook do WhatsApp quando `channels` inclui `whatsapp`; execute com `python main.py` |
 | `get_harness(manifest_path)` | O pipeline ativo | O que os canais chamam; o `manifest_path` é resolvido a partir do argumento, de `SEMENTE_MANIFEST` e depois de `./semente.yaml` |
+
+## Observabilidade
+
+Cada turno é marcado com um id de execução e instrumentado etapa por etapa.
+Veja [Logging e Observabilidade](/pt/architecture/logging) para o formato das
+linhas, níveis, arquivos e variáveis de ambiente.

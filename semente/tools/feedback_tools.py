@@ -75,7 +75,7 @@ def record_analisys_feedback(
         return "Feedback registered successfully in the system. Thank you very much for helping to improve it!"
     except Exception as e:
         db.rollback()
-        log_error(f"record_analisys_feedback: failed to register feedback: {e}")
+        log_error(f"record_analisys_feedback: failed to register feedback: {e}", exc_info=True)
         return f"Failed to register feedback: {str(e)}"
     finally:
         db.close()
