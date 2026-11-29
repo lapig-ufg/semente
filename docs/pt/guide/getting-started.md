@@ -14,13 +14,12 @@ pip install semente-agents
 Para domínios geoespaciais, adicione os extras necessários:
 
 ```bash
-pip install "semente-agents[gee,weather,knowledge]"
+pip install "semente-agents[geo,knowledge]"
 ```
 
 | Extra | O que fornece |
 |---|---|
-| `gee` | Earth Engine, DuckDB, GeoPandas, xarray, shapely |
-| `weather` | Ferramentas de previsão do Open-Meteo |
+| `geo` | GeoPandas, pyproj, shapely, rarfile (entrada de arquivos geoespaciais) |
 | `knowledge` | PgVector (KB vetorial para o agente de perguntas e respostas) |
 
 ## Primeira execução — o assistente de configuração
