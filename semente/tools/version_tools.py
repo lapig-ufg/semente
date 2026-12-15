@@ -42,5 +42,5 @@ def consult_update_notes() -> str:
         )
         
     except Exception as e:
-        log_error(f"consult_update_notes: failed to read release notes: {e}")
+        log_error(f"consult_update_notes: failed to read release notes: {e}", exc_info=True)
         return f"Unexpected error while trying to read the patch file: {str(e)}"

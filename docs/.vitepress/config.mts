@@ -43,7 +43,10 @@ function sidebar(prefix: string, t: Record<string, string>): DefaultTheme.Sideba
     [`${prefix}/architecture/`]: [
       {
         text: t.architecture,
-        items: [{ text: t.overview, link: `${prefix}/architecture/` }],
+        items: [
+          { text: t.overview, link: `${prefix}/architecture/` },
+          { text: t.logging, link: `${prefix}/architecture/logging` },
+        ],
       },
     ],
     [`${prefix}/showcase/`]: [
@@ -75,6 +78,7 @@ const en = {
   engines: 'Engines',
   toyApp: 'Toy App',
   overview: 'Overview',
+  logging: 'Logging & Observability',
   groot: 'Groot (Docs AI)',
 }
 
@@ -95,6 +99,7 @@ const pt = {
   engines: 'Engines',
   toyApp: 'App de Exemplo',
   overview: 'Visão Geral',
+  logging: 'Logging e Observabilidade',
   groot: 'Groot (IA da Documentação)',
 }
 

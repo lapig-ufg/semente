@@ -7,7 +7,7 @@ subjacente (Agno). O Semente é o único módulo que toca a engine.
 ## Imports
 
 ```python
-from semente import tool, ToolResult, Image, Video, File, Audio, Calculator
+from semente import tool, ToolResult, Image, Video, File, Audio, GeoInput, Input, Calculator
 from semente.context import Context as RunContext
 from semente.logging import log_debug, log_info, log_warning, log_error
 from semente.knowledge import Knowledge, GeminiEmbedder, PgVector, ChromaDb, RecursiveChunking, Distance
@@ -49,7 +49,49 @@ def get_tools(run_context: RunContext):
     ...
 ```
 
-Atributos disponíveis: `session_state`, `user_id`, `messages`.
+Atributos disponíveis: `session_state`, `user_id`, `messages` e `input`.
+
+`run_context.input` é a entrada completa da execução, disponível para toda
+ferramenta:
+
+```python
+@dataclass
+class Input:
+    input: str                       # texto consolidado/limpo do usuário
+    images: list[Image]
+    videos: list[Video]
+    audios: list[Audio]
+    files: list[File]                # anexos não geoespaciais
+    geo: GeoInput | None             # um GeoInput por execução, por enquanto
+```
+
+Ferramentas também podem declarar um parâmetro reservado `run_input: Input`
+para receber o mesmo objeto diretamente; ele fica oculto no schema do modelo,
+assim como `files` e `run_context`.
+
+## `GeoInput`
+
+Arquivos geoespaciais enviados (`.zip`/`.rar`, `.kmz`, `.kml`, `.gpkg`,
+`.geojson`) e GeoJSON colado na mensagem são normalizados em um `GeoInput`.
+Shapefiles devem ser enviados dentro de um `.zip`/`.rar` junto com os arquivos
+auxiliares (`.shx`, `.dbf`, `.prj`, `.cpg`); um `.shp` isolado retorna um erro
+para o usuário.
+
+```python
+from semente import GeoInput
+
+def register_property(run_input: Input):
+    geo: GeoInput | None = run_input.geo
+    if geo is None:
+        return "Nenhuma entrada geoespacial nesta mensagem."
+    return f"Processando {geo.id}: {geo.geojson['type']}"
+```
+
+O texto do usuário carrega um identificador como `<geo_input id="shape"/>`.
+`GeoInput.geojson` preserva a topologia das camadas: uma camada vira `Polygon`
+ou `MultiPolygon`; várias camadas viram uma `GeometryCollection` de
+`MultiPolygon`s por camada. As propriedades da Feature mantêm nomes de camadas,
+contagens de polígonos e rótulos dos polígonos.
 
 ## `ToolResult` e tipos de mídia
 
@@ -85,6 +127,20 @@ Calculator(exclude_tools=["is_prime", "factorial"])
 ```python
 from semente.logging import log_debug, log_info, log_warning, log_error
 ```
+
+Toda linha começa com o horário e um rótulo de nível colorido (`DEBUG`,
+`INFO`, `WARNING`, `ERROR`); as linhas extras de uma mensagem multi-linha ficam
+alinhadas sob o rótulo. Use `center=True` para centralizar a mensagem entre
+caracteres `=` (`symbol` troca o preenchimento, ex.: `symbol="*"`):
+
+```python
+log_info("Generating speech", center=True)
+# 14:02:11 INFO     ============ Generating speech ============
+```
+
+As cores são ativadas em um TTY; use `FORCE_COLOR=1` (ou
+`SEMENTE_LOG_COLOR=1`) para forçá-las e `NO_COLOR` para desativá-las.
+`logs/errors.log` sempre mantém o timestamp completo e nenhum código ANSI.
 
 ## A garantia
 

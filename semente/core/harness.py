@@ -7,7 +7,7 @@ registry, no step-name lookups).
 
 Pipeline (feature toggles from the manifest ``features`` in parentheses):
 
-    _input_preprocessing   media -> text, geo files -> GeoJSON (always)
+    _input_preprocessing   media -> text, geo files -> GeoInput (always)
     _run_input_guardrails  pluggable guardrail chain: redaction or a
                            blocked turn with a reply (guardrails)
     _needs_onboarding      terms (terms-acceptance) + first contact
@@ -52,6 +52,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import re
 from pathlib import Path
 from typing import Any, Optional
 
@@ -59,7 +60,14 @@ from semente.backends.base import AgentInput
 from semente.configs.prompts import set_prompts_dir
 from semente.core.types import Session, SessionStore, StepOutput
 from semente.guardrails.base import GuardrailChain, GuardrailContext, GuardrailResult
-from semente.logging import log_debug, log_error, log_info, log_warning
+from semente.logging import (
+    bind_run,
+    log_debug,
+    log_error,
+    log_info,
+    log_warning,
+    stage,
+)
 from semente.manifest import Manifest
 from semente.schemas.input_manager import InputManager
 from semente.schemas.interaction_assessment import (
@@ -73,6 +81,7 @@ from semente.schemas.user_persona import (
 from semente.schemas.workflow_state import WorkflowState
 from semente.services.session_migration import migrate_session_state
 from semente.tools.types import File, Video
+from semente.tools.types import File, GeoInput, Input
 
 # ---------------------------------------------------------------------------
 # Geo intake helpers
@@ -120,26 +129,97 @@ def _file_content(file: File) -> bytes:
         try:
             return Path(file.filepath).read_bytes()
         except OSError as error:
-            log_error(f"could not read file {file.filepath}: {error}")
+            log_error(f"could not read file {file.filepath}: {error}", exc_info=True)
     return b""
 
 
-def _convert_geo_files(files: list[File]) -> tuple[list[File], list[str]]:
-    """Converts supported geospatial files to GeoJSON ``File`` objects.
+def _geo_input_id(filename: str | None) -> str:
+    """Stable, marker-safe identifier for a file-backed GeoInput."""
+    stem = Path(filename or "").stem
+    safe = re.sub(r"[^A-Za-z0-9_-]+", "_", stem).strip("_")
+    return safe or "geojson"
+
+
+def _short_id(value: str | None) -> str:
+    """Truncated identity for logs (never the full user/session id)."""
+    return (value or "-")[:12]
+
+
+def _input_shape(
+    input: Any,
+    images: Optional[list],
+    videos: Optional[list],
+    audio: Optional[list],
+    files: Optional[list],
+) -> str:
+    """One-line input inventory for the turn-start log."""
+    if input is None:
+        text_len = 0
+    elif isinstance(input, str):
+        text_len = len(input)
+    else:
+        text_len = len(str(input))
+    return (
+        f"text={text_len}c img={len(images or [])} aud={len(audio or [])} "
+        f"vid={len(videos or [])} file={len(files or [])}"
+    )
+
+
+def _geo_input_context(geo: GeoInput | None) -> str:
+    """Small system-context block announcing the current run's GeoInput."""
+    if geo is None:
+        return ""
+
+    summary = geo.summary()
+    attributes = [f'id="{geo.id}"', f'source="{geo.source}"']
+    if geo.filename:
+        attributes.append(f'filename="{geo.filename}"')
+    if summary.get("type"):
+        attributes.append(f'type="{summary["type"]}"')
+    if summary.get("features"):
+        attributes.append(f'features="{summary["features"]}"')
+    layers = summary.get("layers") or []
+    if layers:
+        attributes.append(f'layers="{",".join(str(layer) for layer in layers)}"')
+    if summary.get("polygons"):
+        attributes.append(f'polygons="{summary["polygons"]}"')
+    geometries = summary.get("geometries") or []
+    if geometries:
+        attributes.append(f'geometries="{",".join(geometries)}"')
+
+    return (
+        "A geospatial input is available for this run:\n"
+        f"<geo_input {' '.join(attributes)}/>\n"
+        "Tools read it from run_context.input.geo. Do not ask the user to "
+        "resend the file and do not copy GeoJSON into tool arguments."
+    )
+
+
+def _convert_geo_files(
+    files: list[File],
+) -> tuple[list[GeoInput], list[str], list[File]]:
+    """Converts supported geospatial files to :class:`GeoInput` objects.
 
     Returns:
-        Tuple (converted files, error notices).
+        Tuple ``(converted, errors, non_geo_files)``. ``non_geo_files`` keeps
+        the attachments that were not geospatial so they can travel in
+        ``Input.files``; geospatial documents are never put there.
     """
     from semente.services.geospatial.geojson_io import (
+        SHAPEFILE_EXTENSIONS,
         SUPPORTED_EXTENSIONS,
         GeoFileError,
         UnsupportedFormatError,
         convert_geo_file_to_geojson,
+        geopandas_import_available,
+        parse_geojson_object,
+        resolve_geo_filename,
         save_debug_json,
     )
 
-    converted: list[File] = []
+    converted: list[GeoInput] = []
     errors: list[str] = []
+    non_geo_files: list[File] = []
 
     for file in files:
         filename = _file_name(file)
@@ -147,48 +227,95 @@ def _convert_geo_files(files: list[File]) -> tuple[list[File], list[str]]:
         if not content:
             continue
 
-        if Path(filename).suffix.lower() not in SUPPORTED_EXTENSIONS:
+        suffix = Path(filename).suffix.lower()
+        if suffix not in SUPPORTED_EXTENSIONS:
             # WhatsApp may omit the filename; sniff the file type from its
-            # magic bytes. Files that are not geospatial are left untouched.
-            from semente.services.geospatial.geojson_io import resolve_geo_filename
-
+            # magic bytes. Files that are not geospatial travel as ordinary
+            # attachments.
             resolved = resolve_geo_filename(filename, content)
-            if Path(resolved).suffix.lower() in SUPPORTED_EXTENSIONS:
-                filename = resolved
-            else:
+            if Path(resolved).suffix.lower() not in SUPPORTED_EXTENSIONS:
+                non_geo_files.append(file)
                 continue
+            filename = resolved
+            suffix = Path(filename).suffix.lower()
 
-        try:
-            geojson_bytes = convert_geo_file_to_geojson(content, filename)
-        except UnsupportedFormatError:
-            continue
-        except GeoFileError as error:
-            log_error(f"geojson conversion failed for {filename}: {error}")
-            errors.append(str(error))
-            continue
-        except Exception as error:  # pragma: no cover - defensive
-            log_error(f"unexpected geojson conversion failure for {filename}: {error}")
+        if suffix in SHAPEFILE_EXTENSIONS:
             errors.append(
-                "An unexpected error occurred while processing the uploaded file. "
-                "Try again with a different file."
+                "Shapefile files (.shp/.shx/.dbf/.prj/.cpg) must be sent "
+                "inside a .zip or .rar together with all shapefile components."
             )
             continue
 
-        stem = Path(filename).stem or "property"
-        debug_path = save_debug_json(geojson_bytes, f"input_converted_{stem}")
+        geojson_bytes: Optional[bytes] = None
+        geojson_obj: Optional[dict] = None
+
+        # GeoJSON is plain JSON: parse it without the optional geo stack.
+        if suffix in (".geojson", ".json"):
+            try:
+                geojson_obj = parse_geojson_object(content)
+                geojson_bytes = json.dumps(
+                    geojson_obj, ensure_ascii=False
+                ).encode("utf-8")
+            except Exception:
+                log_debug(
+                    f"geojson parse failed for {filename}; falling back to conversion",
+                    exc_info=True,
+                )
+                geojson_obj = None
+
+        if geojson_obj is None:
+            if not geopandas_import_available():
+                errors.append(
+                    "Geospatial file support is not installed on the server. "
+                    "Send the file as GeoJSON."
+                )
+                continue
+            try:
+                geojson_bytes = convert_geo_file_to_geojson(content, filename)
+                geojson_obj = parse_geojson_object(geojson_bytes)
+            except UnsupportedFormatError:
+                non_geo_files.append(file)
+                continue
+            except GeoFileError as error:
+                log_error(f"geojson conversion failed for {filename}: {error}", exc_info=True)
+                errors.append(str(error))
+                continue
+            except Exception as error:  # pragma: no cover - defensive
+                log_error(
+                    f"unexpected geojson conversion failure for {filename}: {error}",
+                    exc_info=True,
+                )
+                errors.append(
+                    "An unexpected error occurred while processing the uploaded "
+                    "file. Try again with a different file."
+                )
+                continue
+
+        if geojson_obj is None or geojson_bytes is None:
+            errors.append(
+                "The uploaded geospatial file could not be interpreted. "
+                "Check the file and try again."
+            )
+            continue
+
+        input_id = _geo_input_id(filename)
+        debug_path = save_debug_json(
+            geojson_bytes, f"input_converted_{input_id}"
+        )
         if debug_path:
             log_debug(f"converted geojson saved for debugging: {debug_path}")
 
         converted.append(
-            File(
+            GeoInput(
+                id=input_id,
+                geojson=geojson_obj,
+                source="file",
+                filename=filename,
                 content=geojson_bytes,
-                mime_type="application/json",
-                name=f"{stem}.json",
-                format="geojson",
             )
         )
 
-    return converted, errors
+    return converted, errors, non_geo_files
 
 
 # ---------------------------------------------------------------------------
@@ -274,6 +401,7 @@ class Harness:
         files: Optional[list] = None,
         session_state: Optional[dict] = None,
         stream: bool = False,
+        channel: Optional[str] = None,
     ) -> StepOutput:
         """Run one full conversation turn.
 
@@ -283,20 +411,31 @@ class Harness:
             images/videos/audio/files: Semente media objects.
             session_state: Initial state (used only when the store has none).
             stream: Kept for interface compatibility; runs synchronously.
+            channel: Optional channel label (``streamlit``, ``whatsapp``, …)
+                shown in every log line of this turn.
 
         Returns:
             The final :class:`StepOutput` (content, media, metrics).
         """
+        from time import perf_counter
+        from uuid import uuid4
+
         if stream:
             log_debug("Harness.run(stream=True): running synchronously.")
 
-        session: Session = self._load_session(user_id, session_id, session_state)
+        started = perf_counter()
+        with bind_run(uuid4().hex[:8], channel):
+            log_info(
+                f"turn start user={_short_id(user_id)} session={_short_id(session_id)} "
+                f"{_input_shape(input, images, videos, audio, files)} "
+                f"{self._feature_flags()}"
+            )
+            try:
+                session: Session = self._load_session(user_id, session_id, session_state)
 
-        user_text, geo_files = self._input_preprocessing(input, images, audio, files)
-
-        guardrail_block: Optional[GuardrailResult] = None
-        if self.features.get("guardrails", True):
-            user_text, guardrail_block = self._run_input_guardrails(user_text, session)
+                user_text, run_input = self._input_preprocessing(
+                    input, images, audio, files, videos
+                )
 
         if guardrail_block is not None:
             final = StepOutput(content=guardrail_block.response or "")
@@ -326,31 +465,107 @@ class Harness:
                 session.session_state, user_id, record=not cycle_turn,
             )
 
-            # The plain new answer (before the apology) is what completes
-            # the DPO pair; store it now, apology generation may fail.
-            if (
-                assessment and assessment.pending and not assessment.pending.closed
-                and not assessment.pending.new_response
-            ):
-                assessment.pending.new_response = routed.content or (
-                    "\n".join(
-                        a.transcript for a in (routed.audio or []) if a.transcript
+                if guardrail_block is not None:
+                    final = StepOutput(content=guardrail_block.response or "")
+                    log_info(
+                        "turn routed to guardrail refusal "
+                        f"(removed={','.join(guardrail_block.removed) or 'unknown'})"
                     )
-                )
+                elif self._needs_onboarding(session.session_state, user_id):
+                    log_info("turn routed to welcoming agent (onboarding)")
+                    final = self._run_welcoming_agent(session, user_text, run_input)
+                else:
+                    needs_remediation = False
+                    if self.features.get("summarization", True):
+                        self._summarize_conversation(session, user_text, session.session_state)
+                    if self._interaction_assessment_enabled():
+                        needs_remediation = self._process_feedback(
+                            session, user_text, session.session_state
+                        )
+                    log_debug(
+                        f"turn routed to main agent remediation={needs_remediation} "
+                        f"history={len(session.runs)}"
+                    )
+                    agent_input = self._build_agent_input(
+                        session,
+                        user_text,
+                        session.session_state,
+                        needs_remediation,
+                        run_input=run_input,
+                    )
+                    # Cycle turns (the frustration turn + the turn evaluating the
+                    # remediation) and onboarding are never recorded as clean SFT
+                    # trajectories.
+                    assessment = session.interaction_assessment
+                    cycle_turn = needs_remediation or (
+                        assessment is not None and assessment.pending is not None
+                    )
+                    routed = self._run_single_agent(
+                        agent_input, run_input,
+                        session.session_state, user_id, record=not cycle_turn,
+                    )
 
-            if needs_remediation:
-                routed = self._generate_apology(routed)
+                    # The plain new answer (before the apology) is what completes
+                    # the DPO pair; store it now, apology generation may fail.
+                    if (
+                        assessment and assessment.pending and not assessment.pending.closed
+                        and not assessment.pending.new_response
+                    ):
+                        assessment.pending.new_response = routed.content or (
+                            "\n".join(
+                                a.transcript for a in (routed.audio or []) if a.transcript
+                            )
+                        )
+
+                    if needs_remediation:
+                        routed = self._generate_apology(routed)
+
+                    final = routed
+
+                final = self._finalize_output(final, user_id)
+                # The input bundle is run-scoped; never persist it (or the raw pasted
+                # GeoJSON) in the history/state.
+                session.session_state.pop("geo_input_context", None)
+                self._persist_session(session, user_text, final)
+                self._finalize_pending_history(session)
+                log_info(
+                    f"turn done in {(perf_counter() - started) * 1000:.0f}ms "
+                    f"content={len(final.content or '')}c "
+                    f"media=img:{len(final.images or [])},aud:{len(final.audio or [])},"
+                    f"file:{len(final.files or [])}"
+                )
+                return final
+            except Exception:
+                # The failing stage already logged its traceback; this summary
+                # makes the failure attributable to this run.
+                log_error(
+                    f"turn failed after {(perf_counter() - started) * 1000:.0f}ms "
+                    f"user={_short_id(user_id)} session={_short_id(session_id)}"
+                )
+                raise
+
+    def _feature_flags(self) -> str:
+        """Effective feature toggles for the turn-start log."""
 
             # users onboarded before this feature get the video once
             if (self.features.get("onboarding-video") or {}).get("send-to-existing"):
                 routed = self._attach_onboarding_video(routed, session.session_state)
 
             final = routed
+        def flag(key: str, default: bool = True) -> str:
+            value = self.features.get(key, default)
+            if hasattr(value, "enable"):
+                value = value.enable
+            elif isinstance(value, dict):
+                value = value.get("enable", default)
+            return "on" if value else "off"
 
-        final = self._finalize_output(final, user_id)
-        self._persist_session(session, input, final)
-        self._finalize_pending_history(session)
-        return final
+        return (
+            f"onboarding={flag('onboarding')} terms={flag('terms-acceptance', False)} "
+            f"first_contact={flag('first-contact')} summarization={flag('summarization')} "
+            f"assessment={flag('interaction-assessment')} guardrails={flag('guardrails')} "
+            f"tts={flag('tts')}"
+        )
 
     def get_session_state(self, user_id: Optional[str] = None, session_id: str = "") -> dict:
         """Load the persisted session state (used by the debug panel)."""
@@ -364,6 +579,7 @@ class Harness:
     # Session lifecycle
     # ------------------------------------------------------------------
 
+    @stage("load_session")
     def _load_session(
         self, user_id: str, session_id: str, session_state: Optional[dict]
     ) -> Session:
@@ -371,22 +587,34 @@ class Harness:
         if self.store is not None:
             loaded = self.store.get(user_id, session_id)
             if loaded is not None:
-                return Session(
+                session = Session(
                     user_id=user_id,
                     session_id=session_id,
                     session_state=loaded.get("session_state", {}),
                     runs=loaded.get("runs", []),
                     interaction_assessment=loaded.get("interaction_assessment"),
                 )
+                log_debug(
+                    f"session loaded runs={len(session.runs)} "
+                    f"state_keys={len(session.session_state)}"
+                )
+                return session
+        log_debug(
+            "session new "
+            f"store={'yes' if self.store is not None else 'no'} "
+            f"state_keys={len(session_state or {})}"
+        )
         return Session(
             user_id=user_id,
             session_id=session_id,
             session_state=session_state or {},
         )
 
+    @stage("persist_session")
     def _persist_session(self, session: Session, user_input: Any, final: StepOutput) -> None:
         """Save the session state and append the run to the history."""
         if self.store is None:
+            log_debug("session persist skipped (no store)")
             return
         user_text = user_input if isinstance(user_input, str) else str(user_input or "")
         session.runs.append({"user": user_text, "assistant": final.content or ""})
@@ -397,23 +625,34 @@ class Harness:
             runs=session.runs,
             interaction_assessment=session.interaction_assessment,
         )
+        log_debug(
+            f"session persisted runs={len(session.runs)} "
+            f"state_keys={len(session.session_state)}"
+        )
 
     # ------------------------------------------------------------------
     # Input pre-processing
     # ------------------------------------------------------------------
 
+    @stage("input_preprocessing")
     def _input_preprocessing(
         self,
         input: Any,
         images: Optional[list],
         audio: Optional[list],
         files: Optional[list],
-    ) -> tuple[str, Optional[list[File]]]:
-        """Convert media to text and geospatial documents to GeoJSON.
+        videos: Optional[list] = None,
+    ) -> tuple[str, Input]:
+        """Convert media to text and build the complete tool-facing Input.
 
         Returns:
-            Tuple ``(user_text, geo_files)`` — the consolidated text for the
-            next stages and the converted GeoJSON files for the agent.
+            Tuple ``(user_text, run_input)`` — the consolidated text for the
+            next stages, and the :class:`Input` bundle (text, media, files and
+            the single :class:`GeoInput`) injected into every tool.
+
+        Pasted GeoJSON is extracted before the guardrail stage, replaced by a
+        ``<geo_input id="..."/>`` marker, and stored only in the run-scoped
+        Input — never in the persisted history.
 
         The transcription and the description are redacted HERE, and not in
         the pipeline guardrail stage: the redacted text is what gets persisted
@@ -422,15 +661,28 @@ class Harness:
         channel doors (MessageContent __post_init__ in whatsapp/helpers;
         streamlit_webapp).
         """
+        from semente.services.geospatial.geojson_io import (
+            GEO_INPUT_PLACEHOLDER,
+            extract_geojson_from_text,
+        )
+        from time import perf_counter
+
         parts: list[str] = []
+        pasted_geojsons: list[dict] = []
 
         texto = _input_as_string(input)
         if texto:
-            parts.append(texto)
+            cleaned, pasted_geojsons = extract_geojson_from_text(texto)
+            log_debug(
+                f"text input {len(texto)}c pasted_geojson={len(pasted_geojsons)}"
+            )
+            if cleaned:
+                parts.append(cleaned)
 
         if images:
             from semente.agents.media_agents import image_description_agent
 
+            started = perf_counter()
             try:
                 turn = image_description_agent.run(AgentInput(text="", images=images))
                 # Redacted HERE, not in the guardrail stage: the
@@ -438,51 +690,99 @@ class Harness:
                 # history, which is stored. Redacting only in the next stage
                 # would leave a raw copy in the database.
                 description = self._run_media_guardrails(turn.content or "", "image")
-                log_debug(f"Image description: {description}")
+                log_debug(
+                    f"image description ok in {(perf_counter() - started) * 1000:.0f}ms "
+                    f"images={len(images)} description={len(description)}c"
+                )
                 if description:
                     parts.append(f"[IMAGEM]{description}[/IMAGEM]")
             except Exception as e:
-                log_error(f"image description failed: {e}")
+                log_error(
+                    f"image description failed after "
+                    f"{(perf_counter() - started) * 1000:.0f}ms "
+                    f"images={len(images)} error={type(e).__name__}: {e}"
+                )
 
         if audio:
             from semente.agents.media_agents import audio_transcription_agent
 
+            started = perf_counter()
             try:
                 turn = audio_transcription_agent.run(AgentInput(text="", audio=audio))
                 # Same reason as the image description: redact before persisting.
                 transcription = self._run_media_guardrails(turn.content or "", "audio")
-                log_debug(f"Audio transcription: {transcription}")
+                log_debug(
+                    f"audio transcription ok in {(perf_counter() - started) * 1000:.0f}ms "
+                    f"clips={len(audio)} text={len(transcription)}c"
+                )
                 if transcription:
                     parts.append(transcription)
             except Exception as e:
-                log_error(f"audio transcription failed: {e}")
-
-        geo_files: Optional[list[File]] = None
-        if files:
-            from semente.services.geospatial.geojson_io import geopandas_import_available
-
-            if geopandas_import_available():
-                log_debug("Converting geo file to GeoJson...")
-                converted, errors = _convert_geo_files(files)
-                geo_files = converted or None
-            else:
                 log_error(
-                    "geo files received but the 'geo' extra is not installed "
-                    "(geopandas/shapely); files ignored"
-                )
-                errors = []
-            for error in errors:
-                parts.append(
-                    f"[GEOSPATIAL FILE]The uploaded file could not be processed: "
-                    f"{error}[/GEOSPATIAL FILE]"
+                    f"audio transcription failed after "
+                    f"{(perf_counter() - started) * 1000:.0f}ms "
+                    f"clips={len(audio)} error={type(e).__name__}: {e}"
                 )
 
-        return "\n".join(parts), geo_files
+        geo_candidates: list[GeoInput] = [
+            GeoInput(id="geojson", geojson=obj, source="text")
+            for obj in pasted_geojsons
+        ]
+        non_geo_files: list[File] = list(files or [])
+        errors: list[str] = []
+
+        if files:
+            log_debug("Converting geo file to GeoJSON...")
+            converted, errors, non_geo_files = _convert_geo_files(files)
+            geo_candidates.extend(converted)
+
+        geo = geo_candidates[0] if geo_candidates else None
+        if len(geo_candidates) > 1:
+            errors.append(
+                "Only one geospatial input per message is supported right now. "
+                "The first geospatial input was used."
+            )
+
+        for error in errors:
+            parts.append(
+                f"[GEOSPATIAL FILE]The uploaded file could not be processed: "
+                f"{error}[/GEOSPATIAL FILE]"
+            )
+
+        if geo is not None:
+            marker = f'<geo_input id="{geo.id}"/>'
+            replaced = False
+            for index, part in enumerate(parts):
+                if GEO_INPUT_PLACEHOLDER in part:
+                    parts[index] = part.replace(GEO_INPUT_PLACEHOLDER, marker)
+                    replaced = True
+            if not replaced:
+                # The GeoInput came from an uploaded file; make it visible in
+                # the user text just like pasted GeoJSON.
+                parts.append(marker)
+
+        user_text = "\n".join(parts)
+        run_input = Input(
+            input=user_text,
+            images=list(images or []),
+            videos=list(videos or []),
+            audios=list(audio or []),
+            files=non_geo_files,
+            geo=geo,
+        )
+        log_debug(
+            f"input preprocessed text={len(user_text)}c "
+            f"non_geo_files={len(non_geo_files)} "
+            f"geo={geo.id + ':' + geo.source if geo is not None else 'none'} "
+            f"errors={len(errors)}"
+        )
+        return user_text, run_input
 
     # ------------------------------------------------------------------
     # Guardrail chain
     # ------------------------------------------------------------------
 
+    @stage("run_input_guardrails")
     def _run_input_guardrails(
         self, user_text: str, session: Session
     ) -> tuple[str, Optional[GuardrailResult]]:
@@ -606,6 +906,7 @@ class Harness:
             return bool(value.get("enable", True))
         return bool(value)
 
+    @stage("needs_onboarding")
     def _needs_onboarding(self, state: dict, user_id: Optional[str]) -> bool:
         """Return True if the user still needs to go through onboarding.
 
@@ -646,6 +947,7 @@ class Harness:
             state["workflow_state"] = WorkflowState().model_dump()
 
         if not self._onboarding_enabled():
+            log_debug("onboarding gate: onboarding feature off → main agent")
             return False
 
         terms_enabled = self._terms_enabled()
@@ -654,6 +956,7 @@ class Harness:
         # Nothing to onboard: no terms to accept and no first contact
         # (greeting + persona meeting). Never call the welcoming agent.
         if not terms_enabled and not first_contact_enabled:
+            log_debug("onboarding gate: terms and first contact off → main agent")
             return False
 
         terms_accepted = bool(state.get("terms_accepted")) or not terms_enabled
@@ -663,10 +966,14 @@ class Harness:
         # No persona gate, no greeting and no profile lookup.
         if not first_contact_enabled:
             if terms_accepted:
+                log_debug(
+                    "onboarding gate: terms accepted (first contact off) → main agent"
+                )
                 return False
 
             user_id = user_id or state.get("user_id")
             if not user_id:
+                log_debug("onboarding gate: terms pending, no user id → welcoming agent")
                 return True
 
             db_session = SessionLocal()
@@ -679,16 +986,23 @@ class Harness:
                 db_session.close()
 
             if not acceptance:
+                log_debug(
+                    f"onboarding gate: user={_short_id(user_id)} terms not accepted "
+                    "(db) → welcoming agent"
+                )
                 return True
 
             state["terms_accepted"] = True
+            log_debug("onboarding gate: terms accepted (db) → main agent")
             return False
 
         if terms_accepted and is_persona_complete(persona):
+            log_debug("onboarding gate: terms accepted + persona complete → main agent")
             return False
 
         user_id = user_id or state.get("user_id")
         if not user_id:
+            log_debug("onboarding gate: no user id → welcoming agent")
             return True
 
         db_session = SessionLocal()
@@ -700,6 +1014,10 @@ class Harness:
                 ).first()
 
                 if not acceptance:
+                    log_debug(
+                        f"onboarding gate: user={_short_id(user_id)} terms pending "
+                        "(db) → welcoming agent"
+                    )
                     return True
 
                 state["terms_accepted"] = True
@@ -710,6 +1028,10 @@ class Harness:
                 ).first()
 
                 if profile is None:
+                    log_debug(
+                        f"onboarding gate: user={_short_id(user_id)} no profile (db) "
+                        "→ welcoming agent"
+                    )
                     return True
 
                 # Fill only the fields still missing (or still holding the
@@ -721,7 +1043,12 @@ class Harness:
 
                 state["user_persona"] = persona
 
-            return not is_persona_complete(state.get("user_persona") or {})
+            needs = not is_persona_complete(state.get("user_persona") or {})
+            log_debug(
+                f"onboarding gate: needs={needs} terms_accepted={state.get('terms_accepted', terms_accepted)} "
+                f"persona_complete={not needs}"
+            )
+            return needs
         finally:
             db_session.close()
 
@@ -729,26 +1056,32 @@ class Harness:
     # Agent stages
     # ------------------------------------------------------------------
 
+    @stage("run_welcoming_agent")
     def _run_welcoming_agent(
         self,
         session: Session,
         user_text: str,
-        images: Optional[list],
-        audio: Optional[list],
+        run_input: Input,
     ) -> StepOutput:
         """Run the staged welcoming agent (terms or persona stage).
 
         Onboarding turns (terms acceptance, persona setup) are SFT noise:
         they are never recorded into ``recent_agent_runs``.
         """
+        state = session.session_state
+        log_debug(
+            f"welcoming agent={getattr(self.welcoming_agent, 'name', 'welcoming')} "
+            f"terms_accepted={bool(state.get('terms_accepted'))} "
+            f"persona_complete={is_persona_complete(state.get('user_persona') or {})}"
+        )
         return self._invoke_agent(
             self.welcoming_agent,
-            self._build_agent_input(session, user_text, session.session_state),
-            images,
-            audio,
-            files=None,
-            state=session.session_state,
-            user_id=session.user_id,
+            self._build_agent_input(
+                session, user_text, session.session_state, run_input=run_input
+            ),
+            run_input,
+            session.session_state,
+            session.user_id,
             record=False,
         )
 
@@ -775,6 +1108,7 @@ class Harness:
         state["onboarding_video_sent"] = True
         return output
 
+    @stage("summarize_conversation")
     def _summarize_conversation(
         self, session: Session, user_text: str, state: dict
     ) -> None:
@@ -822,7 +1156,7 @@ class Harness:
                 AgentInput(text=summary_input, session_state=state)
             )
         except Exception as exc:
-            log_error(f"_summarize_conversation: agent failed: {exc}")
+            log_error(f"_summarize_conversation: agent failed: {exc}", exc_info=True)
             summary_state.runs_count += 1
             state["summary_state"] = summary_state.model_dump()
             state["conversation_summary"] = summary_state.summary or ""
@@ -831,6 +1165,10 @@ class Harness:
         if turn and turn.content:
             summary_state.summary = turn.content
             summary_state.runs_count = 2
+            log_info(
+                f"summary updated runs_count={summary_state.runs_count} "
+                f"chars={len(turn.content)} history={len(history_msgs)}"
+            )
         else:
             log_debug("_summarize_conversation: agent returned empty content")
             summary_state.runs_count += 1
@@ -850,6 +1188,7 @@ class Harness:
             return value.get("enable", True)
         return bool(value)
 
+    @stage("process_feedback")
     def _process_feedback(
         self, session: Session, user_text: str, state: dict
     ) -> bool:
@@ -868,6 +1207,7 @@ class Harness:
         self._manage_persona(session, user_text, state)
         return needs_remediation
 
+    @stage("evaluate_satisfaction")
     def _evaluate_satisfaction(
         self, session: Session, user_text: str
     ) -> None:
@@ -888,6 +1228,11 @@ class Harness:
         # finalizer — it is never an evaluation turn, but it must be
         # carried so the finalizer can retry writing the row's history.
         has_pending = pending is not None and not pending.closed
+
+        log_debug(
+            f"satisfaction eval history={len(history_data)} pending={has_pending} "
+            f"text={len(user_text)}c"
+        )
 
         effectiveness: Optional[Effectiveness] = None
 
@@ -911,17 +1256,25 @@ class Harness:
                 if isinstance(effectiveness, dict):
                     effectiveness = Effectiveness.model_validate(effectiveness)
         except Exception as e:
-            log_error(f"_evaluate_satisfaction: agent failed: {e}")
+            log_error(
+                f"_evaluate_satisfaction: agent failed: {type(e).__name__}: {e}",
+                exc_info=True,
+            )
 
         if effectiveness is None:
             log_debug("_evaluate_satisfaction: no effectiveness result, using default")
             effectiveness = Effectiveness.model_validate(_DEFAULT_SATISFACTION)
 
+        log_info(
+            f"satisfaction level={effectiveness.level} "
+            f"changed_topic={effectiveness.changed_topic} pending={has_pending}"
+        )
         session.interaction_assessment = InteractionAssessment(
             satisfaction=effectiveness,
             pending=pending,
         )
 
+    @stage("persist_feedback")
     def _persist_feedback(self, session: Session) -> bool:
         """Persist the interaction per the satisfaction level (DPO two-phase).
 
@@ -964,10 +1317,15 @@ class Harness:
         state = session.session_state
         assessment = session.interaction_assessment
         if assessment is None:
+            log_debug("feedback persist skipped (no interaction assessment)")
             return False
         satisfaction = assessment.satisfaction
         satisfaction_level = satisfaction.level
         changed_topic = satisfaction.changed_topic
+        log_debug(
+            f"feedback persist level={satisfaction_level} changed_topic={changed_topic} "
+            f"recent_runs={len(state.get('recent_agent_runs', []))}"
+        )
 
         recent_runs = state.get("recent_agent_runs", [])
 
@@ -995,9 +1353,9 @@ class Harness:
                         record.chosen = self._sanitize(pending.new_response)
                         record.approved = True
                         db_session.commit()
-                        log_debug(
-                            "pending negative feedback completed with the "
-                            "chosen response (DPO pair approved)"
+                        log_info(
+                            f"feedback dpo approved record={pending.record_id} "
+                            f"level={satisfaction_level}"
                         )
                 elif satisfaction_level <= 2 and pending.new_response:
                     # Failed remediation: useless for training (no chosen)
@@ -1007,11 +1365,15 @@ class Harness:
                         record.rejected_new = self._sanitize(pending.new_response)
                         record.approved = False
                         db_session.commit()
-                        log_debug(
-                            "pending negative feedback kept as a failed "
-                            "remediation (approved=false, not for training)"
+                        log_info(
+                            f"feedback dpo failed-remediation record={pending.record_id} "
+                            f"level={satisfaction_level} (kept for analysis)"
                         )
                 pending.closed = True
+                log_debug(
+                    f"feedback pending closed record={pending.record_id} "
+                    f"cycle_start={pending.cycle_start}"
+                )
 
             if satisfaction_level >= 4 and recent_runs:
                 sanitized_history = self._sanitize(recent_runs)
@@ -1022,7 +1384,10 @@ class Harness:
                 )
                 db_session.add(feedback_record)
                 db_session.commit()
-                log_debug("positive feedback recorded (SFT dataset)")
+                log_info(
+                    f"feedback sft recorded id={feedback_record.id} "
+                    f"runs={len(recent_runs)} level={satisfaction_level}"
+                )
 
             if satisfaction_level <= 2 and not evaluation_turn:
                 history = session.get_history(num_runs=1)
@@ -1046,22 +1411,27 @@ class Harness:
                         # cycle's history starts exactly there.
                         cycle_start=len(session.runs),
                     )
-                    log_debug(
-                        "negative feedback registered with the rejected "
-                        "answer (DPO pair pending chosen)"
+                    log_info(
+                        f"feedback negative registered record={feedback_record.id} "
+                        f"level={satisfaction_level} cycle_start={len(session.runs)}"
                     )
 
         except Exception as e:
-            log_error(f"_persist_feedback failed: {e}")
+            log_error(f"_persist_feedback failed: {type(e).__name__}: {e}", exc_info=True)
             db_session.rollback()
             return False
         finally:
             db_session.close()
 
+        log_debug(
+            f"feedback persist done evaluation_turn={evaluation_turn} "
+            f"remediate={satisfaction_level <= 2 and not changed_topic and not evaluation_turn}"
+        )
         return (
             satisfaction_level <= 2 and not changed_topic and not evaluation_turn
         )
 
+    @stage("finalize_pending_history")
     def _finalize_pending_history(self, session: Session) -> None:
         """Write the frustration cycle's ``history`` onto the stored row.
 
@@ -1077,6 +1447,10 @@ class Harness:
             return
         pending = assessment.pending
         if not pending.closed:
+            log_debug(
+                f"pending history deferred record={pending.record_id} "
+                "(pending still open)"
+            )
             return
 
         from semente.database.models import NegativeFeedback
@@ -1096,14 +1470,21 @@ class Harness:
                 if record is not None:
                     record.history = self._sanitize(history)
                     db_session.commit()
-                    log_debug("frustration cycle history written (max 3 runs)")
+                    log_info(
+                        f"feedback cycle history written record={pending.record_id} "
+                        f"runs={len(history)}"
+                    )
             assessment.pending = None
         except Exception as e:
-            log_error(f"_finalize_pending_history failed: {e}")
+            log_error(
+                f"_finalize_pending_history failed: {type(e).__name__}: {e}",
+                exc_info=True,
+            )
             db_session.rollback()  # pending stays closed for a retry
         finally:
             db_session.close()
 
+    @stage("manage_persona")
     def _manage_persona(self, session: Session, user_text: str, state: dict) -> None:
         """Conditionally run the persona manager agent and apply updates.
 
@@ -1124,6 +1505,7 @@ class Harness:
 
         assessment = session.interaction_assessment
         if assessment is None:
+            log_debug("persona manage skipped (no interaction assessment)")
             return
 
         # A malformed assessment would break every subsequent comparison.
@@ -1133,9 +1515,19 @@ class Harness:
                 assessment = InteractionAssessment.model_validate(assessment)
                 session.interaction_assessment = assessment
             except Exception as e:
-                log_error(f"_manage_persona: invalid assessment discarded: {e}")
+                log_error(
+                    f"_manage_persona: invalid assessment discarded: "
+                    f"{type(e).__name__}: {e}",
+                    exc_info=True,
+                )
                 session.interaction_assessment = None
                 return
+
+        if assessment.satisfaction.level < 3:
+            log_debug(
+                f"persona manage skipped (satisfaction={assessment.satisfaction.level})"
+            )
+            return
 
         try:
             if assessment.satisfaction.level >= 3:
@@ -1187,16 +1579,25 @@ class Harness:
                             ) - 1
 
                     state["user_persona"] = user_persona.model_dump()
+                    log_debug(
+                        f"persona updated regionality={user_persona.regionality is not None} "
+                        f"preferences={len(user_persona.communication_preferences)}"
+                    )
 
         except Exception as e:
-            log_error(f"_manage_persona: agent failed: {e}")
+            log_error(
+                f"_manage_persona: agent failed: {type(e).__name__}: {e}",
+                exc_info=True,
+            )
 
+    @stage("build_agent_input")
     def _build_agent_input(
         self,
         session: Session,
         user_text: str,
         state: dict,
         remediate: bool = False,
+        run_input: Input | None = None,
     ) -> str:
         """Assemble the input string for the single agent (or welcoming agent).
 
@@ -1207,6 +1608,8 @@ class Harness:
         (frustration detected and the user did not change the topic), a
         ``<feedback_instruction>`` block is appended: the agent must generate
         a better answer without apologizing, or move on to the next topic.
+        ``run_input`` announces the current GeoInput through
+        ``state['geo_input_context']``.
         """
         input_manager = InputManager.model_validate(state.get("summary_state", {}))
 
@@ -1225,6 +1628,9 @@ class Harness:
             history_block += "</iterations>"
 
         state["history_context"] = history_block
+        state["geo_input_context"] = _geo_input_context(
+            run_input.geo if run_input is not None else None
+        )
 
         parts: list[str] = []
         if user_text:
@@ -1233,7 +1639,14 @@ class Harness:
         if remediate:
             parts.append(_REMEDIATION_INSTRUCTION)
 
-        return "\n".join(parts)
+        agent_input = "\n".join(parts)
+        log_debug(
+            f"agent input history_runs={len(history_msgs)} "
+            f"history_chars={len(history_block)} remediate={remediate} "
+            f"geo={'yes' if state.get('geo_input_context') else 'no'} "
+            f"total={len(agent_input)}c"
+        )
+        return agent_input
 
     @staticmethod
     def _raw_user_text(text: str) -> str:
@@ -1253,41 +1666,37 @@ class Harness:
         raw = text.split("<feedback_instruction>")[0]
         return raw.replace("<input>", "").replace("</input>", "").strip()
 
+    @stage("run_single_agent")
     def _run_single_agent(
         self,
         agent_input: str,
-        images: Optional[list],
-        audio: Optional[list],
-        geo_files: Optional[list[File]],
+        run_input: Input,
         state: dict,
         user_id: str,
         record: bool = True,
     ) -> StepOutput:
-        """Run the single agent with the enriched input and full state."""
-        if geo_files:
+        """Run the single agent with the enriched input and full run Input."""
+        if run_input.geo is not None:
             log_debug(
-                f"forwarding files to {getattr(self.agent, 'name', 'agent')}: "
-                f"{[getattr(f, 'name', None) or getattr(f, 'filename', None) for f in geo_files]}"
+                f"forwarding GeoInput '{run_input.geo.id}' to "
+                f"{getattr(self.agent, 'name', 'agent')}"
             )
 
         return self._invoke_agent(
             self.agent,
             agent_input,
-            images,
-            audio,
-            files=geo_files,
-            state=state,
-            user_id=user_id,
+            run_input,
+            state,
+            user_id,
             record=record,
         )
 
+    @stage("invoke_agent")
     def _invoke_agent(
         self,
         agent: Any,
         text: str,
-        images: Optional[list],
-        audio: Optional[list],
-        files: Optional[list[File]],
+        run_input: Input,
         state: dict,
         user_id: str,
         record: bool = True,
@@ -1301,13 +1710,22 @@ class Harness:
         and remediation-cycle turns pass ``record=False`` so they never
         pollute the clean-turn history.
         """
+        agent_name = getattr(agent, "name", "agent")
+        model = getattr(agent, "model", "default")
+        log_debug(
+            f"invoke agent={agent_name} model={model} input={len(text)}c "
+            f"record={record} "
+            f"media=img:{len(run_input.images or [])},aud:{len(run_input.audios or [])},"
+            f"file:{len(run_input.files or [])}"
+        )
         try:
             turn = agent.run(
                 AgentInput(
                     text=text,
-                    images=images or None,
-                    audio=audio or None,
-                    files=files,
+                    images=run_input.images or None,
+                    audio=run_input.audios or None,
+                    files=run_input.files or None,
+                    run_input=run_input,
                     session_state=state,
                     user_id=user_id,
                 )
@@ -1360,13 +1778,35 @@ class Harness:
                     recent_runs = recent_runs[-window_size:]
 
                 state["recent_agent_runs"] = recent_runs
+                    log_debug(
+                        f"recent_agent_runs window trimmed to {window_size}"
+                    )
+
+                state["recent_agent_runs"] = recent_runs
+                log_debug(
+                    f"agent turn recorded runs={len(recent_runs)} "
+                    f"window={window_size}"
+                )
+            elif not record:
+                log_debug("agent turn not recorded (onboarding or feedback cycle)")
 
         except Exception as exc:
-            log_error(f"agent failed: {exc}")
+            # The backend adapter logged the traceback; this adds the agent and
+            # input context and keeps the user-facing fallback.
+            log_error(
+                f"agent={agent_name} model={model} failed: "
+                f"{type(exc).__name__}: {exc} input={len(text)}c"
+            )
             return StepOutput(
                 content="Sorry, there was an error during execution. Please try again later!"
             )
 
+        log_debug(
+            f"invoke done agent={agent_name} content={len(turn.content or '')}c "
+            f"media=img:{len(getattr(turn, 'images', None) or [])},"
+            f"aud:{len(getattr(turn, 'audio', None) or [])},"
+            f"file:{len(getattr(turn, 'files', None) or [])}"
+        )
         return StepOutput(
             content=turn.content or "",
             images=turn.images,
@@ -1375,7 +1815,8 @@ class Harness:
             files=turn.files,
             metrics=turn.metrics,
         )
-
+        
+    @stage("generate_apology")
     def _generate_apology(self, routed: StepOutput) -> StepOutput:
         """Wrap the new answer with an apology + evaluation request.
 
@@ -1394,6 +1835,7 @@ class Harness:
         if not base and routed.audio:
             base = "\n".join(a.transcript for a in routed.audio if a.transcript)
         if not base:
+            log_debug("apology skipped (empty answer)")
             return routed
 
         try:
@@ -1403,13 +1845,21 @@ class Harness:
             evaluation = raw[2].strip() if len(raw) > 2 else ""
             final = "\n\n".join(p for p in (apology, base, evaluation) if p)
         except Exception as exc:
-            log_error(f"_generate_apology: remediation agent failed - {exc}")
+            log_error(
+                f"_generate_apology: remediation agent failed - "
+                f"{type(exc).__name__}: {exc}"
+            )
             return routed
 
         if not final or final == base:
+            log_debug("apology not applied (empty or identical to the answer)")
             return routed
 
         routed.content = final
+        log_info(
+            f"apology applied apology={len(apology)}c answer={len(base)}c "
+            f"evaluation={len(evaluation)}c"
+        )
 
         if routed.audio:
             routed.audio = [
@@ -1424,6 +1874,7 @@ class Harness:
     # Output finalization
     # ------------------------------------------------------------------
 
+    @stage("finalize_output")
     def _finalize_output(self, response: StepOutput, user_id: str) -> StepOutput:
         """Handle the response's voice output: transcribe it back to text and
         regenerate the synthesized speech.
@@ -1434,19 +1885,30 @@ class Harness:
         turn arrives as [apology, new answer, evaluation request].
         """
         if response.audio:
+            from time import perf_counter
+
             from semente.services.audio.tts import generate_speech
 
+            started = perf_counter()
             transcripts = [a.transcript or "" for a in response.audio]
             response.content = "\n\n".join(transcripts)
-            response.audio = [
-                speech
-                for speech in (
-                    generate_speech(text=transcript, user_id=user_id)
-                    for transcript in transcripts
-                    if transcript.strip()
-                )
-                if speech is not None
-            ]
+            generated = []
+            for transcript in transcripts:
+                if not transcript.strip():
+                    continue
+                speech = generate_speech(text=transcript, user_id=user_id)
+                if speech is None:
+                    log_warning(
+                        f"tts returned no audio for transcript={len(transcript)}c"
+                    )
+                    continue
+                generated.append(speech)
+            response.audio = generated
+            log_info(
+                f"tts synthesized {len(generated)}/{len(transcripts)} item(s) "
+                f"in {(perf_counter() - started) * 1000:.0f}ms "
+                f"content={len(response.content)}c"
+            )
 
         return response
 
@@ -1478,6 +1940,7 @@ def _load_domain(manifest: Manifest):
     if cwd not in sys.path:
         sys.path.insert(0, cwd)
 
+    log_debug(f"importing domain module={manifest.domain_module} cwd={cwd}")
     module = importlib.import_module(manifest.domain_module)
     spec = getattr(module, "domain_spec", None)
     if spec is None:
@@ -1494,11 +1957,41 @@ def _apply_prompts(manifest: Manifest) -> None:
     Priority: explicit ``prompts_dir``, then ``prompts/<language>/`` if it exists.
     """
     if manifest.prompts_dir:
-        set_prompts_dir(Path.cwd() / manifest.prompts_dir)
+        path = Path.cwd() / manifest.prompts_dir
+        set_prompts_dir(path)
+        log_debug(f"prompts dir={path} (manifest)")
     elif manifest.language and manifest.language.lower() != "en":
         lang_dir = Path.cwd() / "prompts" / manifest.language
         if lang_dir.exists():
             set_prompts_dir(lang_dir)
+            log_debug(f"prompts dir={lang_dir} (language={manifest.language})")
+        else:
+            log_debug(f"prompts dir=<default> (no prompts/{manifest.language})")
+    else:
+        log_debug("prompts dir=<default>")
+
+
+def _domain_summary(domain_spec: Any) -> str:
+    """Compact inventory of a DomainSpec for the startup log."""
+    tools = getattr(domain_spec, "tools", None)
+    if isinstance(tools, (list, tuple)):
+        tool_part = f"tools={len(tools)}"
+        names = [getattr(t, "name", None) or getattr(t, "__name__", None) for t in tools]
+        names = [n for n in names if n]
+        if names:
+            tool_part += f" names={','.join(names)}"
+    elif callable(tools):
+        tool_part = "tools=dynamic"
+    else:
+        tool_part = "tools=0"
+    guardrails = getattr(domain_spec, "guardrails", None) or []
+    skills = getattr(domain_spec, "skills", None)
+    knowledge = getattr(domain_spec, "knowledge", None)
+    return (
+        f"{tool_part} guardrails={len(guardrails)} "
+        f"skills={'yes' if skills is not None else 'no'} "
+        f"knowledge={'yes' if knowledge is not None else 'no'}"
+    )
 
 
 _harness_cache: Harness | None = None
@@ -1508,13 +2001,23 @@ def get_harness(manifest_path: str | None = None) -> Harness:
     """Load manifest + domain, apply language, build the agents, cache."""
     global _harness_cache
     if _harness_cache is not None:
+        log_debug("harness cache hit")
         return _harness_cache
 
     import os
+    from time import perf_counter
+
+    # Import config first: it applies .env and installs the log handlers, so
+    # the initialization trail below is never dropped for lack of a handler.
+    import semente.configs.config  # noqa: F401
+
+    started = perf_counter()
+    log_info("Semente initialization", center=True)
 
     if os.getenv("SEMENTE_DEMO") == "1":
         # Demo mode (``semente launch streamlit --demo``): built-in defaults, no app files.
         manifest = Manifest(name="semente-demo", engine="bare")
+        log_info("demo mode: built-in manifest (engine=bare)")
     else:
         path = manifest_path or os.getenv("SEMENTE_MANIFEST", "semente.yaml")
         manifest = Manifest.load(path)
@@ -1530,6 +2033,7 @@ def get_harness(manifest_path: str | None = None) -> Harness:
         domain_spec = demo_domain_spec()
     else:
         domain_spec = _load_domain(manifest)
+    log_debug(f"domain module={manifest.domain_module} {_domain_summary(domain_spec)}")
 
     from semente.agents.build_agent import build_agent
     from semente.agents.welcoming_agent import build_welcoming_agent
@@ -1537,12 +2041,23 @@ def get_harness(manifest_path: str | None = None) -> Harness:
     from semente.guardrails import GuardrailChain, set_active_chain
 
     agent = build_agent(domain_spec, manifest)
+    log_info(
+        f"agent name={getattr(agent, 'name', manifest.name)} "
+        f"engine={manifest.engine or os.getenv('SEMENTE_ENGINE', 'agno')} "
+        f"model={getattr(agent, 'model', 'default')}"
+    )
     welcoming_agent = build_welcoming_agent(
         tts_enabled=manifest.features.get("tts", True),
         terms=manifest.features.get("terms-acceptance"),
         first_contact=manifest.features.get("first-contact", True),
         app_name=manifest.name,
         base_dir=manifest.source_dir,
+    )
+    log_debug(
+        f"welcoming agent name={getattr(welcoming_agent, 'name', 'welcoming')} "
+        f"tts={manifest.features.get('tts', True)} "
+        f"terms={'on' if manifest.features.get('terms-acceptance') else 'off'} "
+        f"first_contact={manifest.features.get('first-contact', True)}"
     )
     guardrails = GuardrailChain(domain_spec.guardrails)
     set_active_chain(guardrails)
@@ -1552,5 +2067,10 @@ def get_harness(manifest_path: str | None = None) -> Harness:
         manifest=manifest,
         store=store,
         guardrails=guardrails,
+    )
+    log_info(
+        f"init done in {(perf_counter() - started) * 1000:.0f}ms "
+        f"store={'on' if store is not None else 'none'} "
+        f"guardrails={len(guardrails.guardrails)}"
     )
     return _harness_cache

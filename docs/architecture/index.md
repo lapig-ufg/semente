@@ -166,3 +166,8 @@ the `SEMENTE_ENGINE` env var → `agno` default. See
 | `semente` CLI | `init`, `config`, `status`, `launch` | `launch streamlit` for the dev chat UI; `launch --demo` for the built-in demo agent |
 | `build_app(manifest_path)` | FastAPI ASGI app | Mounts the WhatsApp webhook when `channels` includes `whatsapp`; run with `python main.py` |
 | `get_harness(manifest_path)` | The live pipeline | What channels call; `manifest_path` resolves from the argument, `SEMENTE_MANIFEST`, then `./semente.yaml` |
+## Observability
+
+Every turn is tagged with a run id and instrumented stage by stage. See
+[Logging & Observability](/architecture/logging) for the line format, levels,
+files and environment variables.

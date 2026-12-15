@@ -133,3 +133,12 @@ config: BaseConfig = config_map[env_app]()
 from semente.configs.logging_config import setup_logging  # noqa: E402
 
 setup_logging(config)
+
+from semente.logging import log_info  # noqa: E402
+
+log_info(
+    f"config env={config.APP_ENV} debug={getattr(config, 'DEBUG_MODE', False)} "
+    f"db={config.DATABASE_TYPE} "
+    f"primary={config.PRIMARY_MODEL_PROVIDER}/{config.PRIMARY_MODEL_ID} "
+    f"fallback={config.FALLBACK_MODEL_PROVIDER or 'none'}"
+)

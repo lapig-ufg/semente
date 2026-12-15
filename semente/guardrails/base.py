@@ -242,9 +242,17 @@ _active_chain: Optional[GuardrailChain] = None
 
 
 def set_active_chain(chain: GuardrailChain | None) -> None:
-    """Publish the app's chain (called once by ``get_harness``)."""
+    """Publish the app's chain (called once by ``get_harness``).
+
+    The chain also becomes the log masker: payloads rendered through
+    ``semente.logging.short`` are masked here before they reach a log line.
+    """
     global _active_chain
     _active_chain = chain
+
+    from semente.logging import set_log_masker
+
+    set_log_masker(mask_text if chain is not None else None)
 
 
 def active_chain() -> GuardrailChain | None:

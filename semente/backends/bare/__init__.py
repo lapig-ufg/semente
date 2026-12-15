@@ -17,7 +17,9 @@ search. Non-Google providers (ollama/passthrough) are unsupported.
 
 Multimodal (``media.py``): ``AgentInput.images``/``audio``/``files`` go to
 the model as wire parts on the first round's user turn; ``files`` also ride
-into tools declaring a ``files`` parameter.
+into tools declaring a ``files`` parameter. ``AgentInput.run_input`` (the
+complete text/media/files/GeoInput bundle) is always available as
+``run_context.input`` and may be injected as a reserved ``run_input`` param.
 
 Event system (``events.py``): ``agent.subscribe(AgentEvents.X, handler)``
 observes or customizes runs — ``AGENT_START``/``AGENT_END`` at the run

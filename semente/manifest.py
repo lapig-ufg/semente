@@ -13,7 +13,22 @@ from typing import Any
 import yaml
 
 from pydantic import BaseModel, Field
-from semente.logging import log_warning
+from semente.logging import log_debug, log_info, log_warning
+
+
+def _feature_summary(features: dict) -> str:
+    """One-line ``key=on|off`` inventory of the manifest feature toggles."""
+    parts = []
+    for key in sorted(features):
+        value = features[key]
+        if hasattr(value, "enable"):
+            enabled = bool(value.enable)
+        elif isinstance(value, dict):
+            enabled = bool(value.get("enable", True))
+        else:
+            enabled = bool(value)
+        parts.append(f"{key}={'on' if enabled else 'off'}")
+    return " ".join(parts) or "none"
 
 class FeedbackConfig(BaseModel):
     enable: bool = Field(default=True)
@@ -122,7 +137,7 @@ class Manifest:
                 features_data["terms-acceptance"] = TermsConfig(**terms_val)
             else:
                 features_data["terms-acceptance"] = TermsConfig(enable=bool(terms_val))
-        return cls(
+        manifest = cls(
             name=data.get("name", "semente-app"),
             language=data.get("language", "en"),
             domain_module=data.get("domain_module", "domain"),
@@ -134,6 +149,15 @@ class Manifest:
             a2a=data.get("a2a") or {},
             source_dir=Path(path).resolve().parent,
         )
+        log_info(
+            f"manifest={Path(path)} name={manifest.name} "
+            f"engine={manifest.engine or 'default'} language={manifest.language} "
+            f"channels={','.join(manifest.channels)}"
+        )
+        log_debug(f"manifest features: {_feature_summary(manifest.features)}")
+        if manifest.models:
+            log_debug(f"manifest models: {manifest.models}")
+        return manifest
 
     def to_dict(self) -> dict[str, Any]:
         """The manifest as a YAML-ready dict (stable key order, no None fields)."""

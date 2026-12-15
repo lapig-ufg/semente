@@ -32,19 +32,25 @@ def build_app(manifest_path: str | Path | None = None) -> Any:
     from semente.interfaces.whatsapp import Whatsapp
     from semente.manifest import Manifest
     from semente.core.harness import get_harness
+    from semente.logging import log_debug, log_info
 
     path = manifest_path or os.getenv("SEMENTE_MANIFEST", "semente.yaml")
     manifest = Manifest.load(path)
     agent = get_harness(path)
 
     app = FastAPI(title=manifest.name)
+    mounted = []
     if "whatsapp" in manifest.channels:
         whatsapp = Whatsapp(agent=agent)
         app.include_router(whatsapp.get_router())
+        mounted.append("whatsapp")
     if "a2a" in manifest.channels:
         from semente.interfaces.a2a import A2A
 
         a2a = A2A(agent=agent, name=manifest.name, card=manifest.a2a)
         app.include_router(a2a.get_router())
+        mounted.append("a2a")
+    log_info(f"app ready name={manifest.name} channels={','.join(mounted) or 'none'}")
+    log_debug(f"build_app manifest={path}")
 
     return app
