@@ -1,0 +1,103 @@
+import json
+
+import pytest
+
+from semente.backends.toolkit import StateContext, run_tool, tool_schema
+from semente.features.manager import FeatureManager
+from semente.features.model import parse_feature_types
+from semente.features.sources import feature_source
+from semente.features.store import InMemoryFeatureStore
+from semente.features.tools import feature_tools
+from semente.tools.types import GeoInput, Input
+
+SQUARE = {"type": "Polygon", "coordinates": [[[-49.27, -16.61], [-49.26, -16.61], [-49.26, -16.60], [-49.27, -16.60], [-49.27, -16.61]]]}
+BIG = {"type": "Polygon", "coordinates": [[[-49.3, -16.7], [-49.1, -16.7], [-49.1, -16.5], [-49.3, -16.5], [-49.3, -16.7]]]}
+TYPES = parse_feature_types({"farm": {"attributes": {
+    "owner_name": {"type": "str", "required": True}, "herd_size": {"type": "int", "default": 0}}}})
+
+
+@pytest.fixture
+def tools():
+    source = feature_source("hook", register=False)(lambda lat, lon: SQUARE if lat > -17 else None)
+    manager = FeatureManager(TYPES, InMemoryFeatureStore(), sources=lambda: [source])
+    return {t.name: t for t in feature_tools(manager)}
+
+
+def ctx(user="u1", geo=None):
+    return StateContext({}, user_id=user, run_input=Input(geo=geo))
+
+
+def call(tools, name, args, context=None):
+    return json.loads(run_tool(tools[name], args, context or ctx(), {"images": [], "audios": [], "videos": [], "files": []}))
+
+
+def fc(geometry):
+    return GeoInput(id="plot", geojson={"type": "FeatureCollection", "features": [
+        {"type": "Feature", "properties": {}, "geometry": geometry}]})
+
+
+def test_tool_names_and_schemas_are_engine_safe(tools):
+    assert set(tools) == {"create_feature", "get_feature", "list_features", "update_feature", "delete_feature"}
+    for t in tools.values():
+        schema = tool_schema(t)
+        assert t.description.strip()
+        assert "run_context" not in schema["parameters"]["properties"]
+        assert all(p["type"] != "object" for p in schema["parameters"]["properties"].values())
+    props = tool_schema(tools["create_feature"])["parameters"]
+    assert props["required"] == ["feature_type"] and props["properties"]["latitude"] == {"type": "number"}
+
+
+def test_create_by_point_then_read_update_delete(tools):
+    out = call(tools, "create_feature", {"feature_type": "farm", "name": "Alpha",
+                                         "attributes_json": '{"owner_name": "Ana"}', "latitude": -16.605, "longitude": -49.265})
+    feature = out["feature"]
+    assert feature["source"] == "hook" and feature["name"] == "Alpha" and feature["attributes"]["herd_size"] == 0
+    assert "coordinates" not in json.dumps(feature)  # compact: no full geometry for the model
+    fid = feature["id"]
+    assert call(tools, "get_feature", {"feature_id": fid})["feature"]["id"] == fid
+    assert call(tools, "list_features", {})["count"] == 1
+    assert call(tools, "list_features", {"feature_type": "other"})["count"] == 0
+    upd = call(tools, "update_feature", {"feature_id": fid, "attributes_json": '{"herd_size": 7}'})
+    assert upd["feature"]["attributes"] == {"owner_name": "Ana", "herd_size": 7} and upd["feature"]["name"] == "Alpha"
+    assert call(tools, "delete_feature", {"feature_id": fid}) == {"deleted": fid}
+    assert "not found" in call(tools, "get_feature", {"feature_id": fid})["error"]
+
+
+def test_create_from_geo_input_and_update_geometry(tools):
+    out = call(tools, "create_feature", {"feature_type": "farm", "attributes_json": '{"owner_name": "Ana"}'},
+               ctx(geo=fc(SQUARE)))["feature"]
+    assert out["source"] == "geo_input" and out["geometry_type"] == "Polygon"
+    upd = call(tools, "update_feature", {"feature_id": out["id"], "use_geo_input": True}, ctx(geo=fc(BIG)))["feature"]
+    assert upd["area_ha"] > out["area_ha"]
+
+
+def test_other_users_cannot_see_or_touch(tools):
+    fid = call(tools, "create_feature", {"feature_type": "farm", "attributes_json": '{"owner_name": "A"}',
+                                         "latitude": -16.6, "longitude": -49.2})["feature"]["id"]
+    other = ctx("u2")
+    assert "not found" in call(tools, "get_feature", {"feature_id": fid}, other)["error"]
+    assert call(tools, "list_features", {}, other)["count"] == 0
+    assert "error" in call(tools, "update_feature", {"feature_id": fid, "name": "x"}, other)
+    assert "error" in call(tools, "delete_feature", {"feature_id": fid}, other)
+    assert call(tools, "get_feature", {"feature_id": fid})["feature"]["id"] == fid
+
+
+@pytest.mark.parametrize("args, fragment", [
+    ({"feature_type": "farm", "attributes_json": "{oops", "latitude": -16.6, "longitude": -49.2}, "not valid JSON"),
+    ({"feature_type": "farm", "attributes_json": "[1]", "latitude": -16.6, "longitude": -49.2}, "JSON object"),
+    ({"feature_type": "farm", "attributes_json": '{"herd_size": "x", "owner_name": "A"}', "latitude": -16.6, "longitude": -49.2}, "herd_size must be int"),
+    ({"feature_type": "cow", "latitude": -16.6, "longitude": -49.2}, "unknown feature type"),
+    ({"feature_type": "farm", "attributes_json": '{"owner_name": "A"}'}, "send a geospatial file"),
+    ({"feature_type": "farm", "attributes_json": '{"owner_name": "A"}', "latitude": -16.6}, "both latitude and longitude"),
+    ({"feature_type": "farm", "attributes_json": '{"owner_name": "A"}', "latitude": 95.0, "longitude": 0.0}, "Invalid coordinate"),
+    ({"feature_type": "farm", "attributes_json": '{"owner_name": "A"}', "latitude": -20.0, "longitude": -49.2}, "no source returned"),
+])
+def test_errors_come_back_as_json_never_raise(tools, args, fragment):
+    assert fragment in call(tools, "create_feature", args)["error"]
+
+
+def test_geo_input_without_polygon_is_an_error(tools):
+    point = fc({"type": "Point", "coordinates": [-49.2, -16.6]})
+    assert "no polygon" in call(tools, "create_feature", {"feature_type": "farm", "attributes_json": '{"owner_name": "A"}'}, ctx(geo=point))["error"]
+    fid = call(tools, "create_feature", {"feature_type": "farm", "attributes_json": '{"owner_name": "A"}', "latitude": -16.6, "longitude": -49.2})["feature"]["id"]
+    assert "error" in call(tools, "update_feature", {"feature_id": fid, "use_geo_input": True})  # no geo input at all
