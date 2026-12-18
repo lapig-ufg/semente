@@ -1,0 +1,23 @@
+name: feature-crud
+language: en
+domain_module: domain
+engine: bare
+channels:
+- streamlit
+# Priority order: the geo file first, then the live OSM hook, then an approximate circle.
+property_sources:
+- plots
+- osm_landuse
+- buffer
+# Global geo file (EPSG:31982 on disk, served as lon/lat); path relative to this file.
+geo_files:
+  plots: data/plots_utm22s.geojson
+# Custom feature interfaces: the harness validates them and describes them to the agent.
+feature_types:
+  farm:
+    description: A rural property registered by the user
+    attributes:
+      owner_name: {type: str, required: true, description: Owner's name}
+      herd_size: {type: int, default: 0, description: Head of cattle}
+      crop: {type: str, choices: [soy, corn, pasture]}
+      irrigated: bool
