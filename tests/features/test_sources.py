@@ -51,12 +51,19 @@ def test_candidate_and_list_pass_through_and_none_is_empty():
     assert feature_source("d", register=False)(lambda lat, lon: []).find_by_point(0, 0) == []
 
 
-def test_invalid_geometry_from_hook_is_source_error():
+def test_invalid_geometry_from_hook_is_no_result_with_a_warning(monkeypatch):
+    from semente.features import sources as sources_module
+    warnings = []
+    monkeypatch.setattr(sources_module, "log_warning", warnings.append)
     point = {"type": "Point", "coordinates": [0, 0]}
-    src = feature_source("h", register=False)(lambda lat, lon: point)
-    with pytest.raises(PropertySourceError, match="invalid geometry") as exc:
-        src.find_by_point(0, 0)
-    assert exc.value.kind == "unavailable"
+    assert feature_source("h", register=False)(lambda lat, lon: point).find_by_point(0, 0) == []
+    assert feature_source("g", register=False)(lambda lat, lon: [point, POLY]).find_by_point(0, 0)[0].geometry == POLY
+    assert len(warnings) == 2 and "invalid geometry" in warnings[0]
+
+
+def test_hook_returning_garbage_is_a_source_error():
+    with pytest.raises(PropertySourceError, match="must return"):
+        feature_source("h", register=False)(lambda lat, lon: "nope").find_by_point(0, 0)
 
 
 def test_hook_exceptions_are_wrapped_but_source_errors_pass():
@@ -95,3 +102,36 @@ def test_unregister_source():
         get_source("tmp")
     with pytest.raises(KeyError):
         unregister_source("tmp")
+
+
+def test_decorator_without_parentheses_is_a_clear_error():
+    with pytest.raises(TypeError, match=r"use @feature_source\('key'\)"):
+        @feature_source
+        def hook(latitude, longitude):
+            return None
+
+
+@pytest.mark.parametrize("key", ["Bad Key", "1abc", "", "my-registry", None, 5])
+def test_invalid_key(key):
+    with pytest.raises(ValueError, match="must match"):
+        feature_source(key)
+
+
+def test_hook_arity_and_async_are_checked_at_decoration():
+    with pytest.raises(TypeError, match="must accept"):
+        feature_source("a", register=False)(lambda only_one: None)
+    with pytest.raises(TypeError, match="must accept"):
+        feature_source("a", register=False)(lambda a, b, c: None)
+
+    async def hook(latitude, longitude):
+        return None
+
+    with pytest.raises(TypeError, match="async"):
+        feature_source("a", register=False)(hook)
+    assert feature_source("ok", register=False)(lambda lat, lon, extra=1: None).key == "ok"
+
+
+@pytest.mark.parametrize("radius", [0, -1, float("nan"), float("inf"), "x", True])
+def test_invalid_search_radius(radius):
+    with pytest.raises(ValueError, match="search_radius_m"):
+        feature_source("h", register=False)(lambda a, b: None).find_by_point(0, 0, radius)

@@ -12,7 +12,7 @@ import tempfile
 from pathlib import Path
 from typing import Optional
 
-from semente.features.geometry import area_ha
+from semente.features.geometry import area_ha, check_search_radius
 from semente.features.model import _NAME_RE
 from semente.logging import log_warning
 from semente.manifest import Manifest
@@ -101,10 +101,12 @@ class GeoFileSource:
     def find_by_point(self, latitude: float, longitude: float, search_radius_m: float = 2000) -> list[PropertyCandidate]:
         """Polygons containing (or touching) the point; ``[]`` outside every polygon.
 
-        ``search_radius_m`` is ignored. Raises ValueError for an invalid coordinate.
+        ``search_radius_m`` is validated (finite, > 0) but otherwise ignored. Raises ValueError for an
+        invalid coordinate or radius.
         """
         from shapely.geometry import Point
 
+        check_search_radius(search_radius_m)
         if not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (latitude, longitude)):
             raise ValueError(f"latitude and longitude must be numbers, got ({latitude!r}, {longitude!r}).")
         if not (-90 <= latitude <= 90 and -180 <= longitude <= 180):  # NaN fails both comparisons

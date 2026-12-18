@@ -146,3 +146,10 @@ def bbox(geometry: dict) -> list[float]:
 
 def vertex_count(geometry: dict) -> int:
     return sum(1 for _ in _positions(geometry))
+
+
+def check_search_radius(search_radius_m) -> None:
+    """Raises ValueError unless the radius is a finite number > 0 (same rule as ``BufferSource``)."""
+    if (not isinstance(search_radius_m, (int, float)) or isinstance(search_radius_m, bool)
+            or not math.isfinite(search_radius_m) or search_radius_m <= 0):
+        raise ValueError(f"search_radius_m must be a finite number > 0, got {search_radius_m!r}.")

@@ -166,3 +166,28 @@ def test_file_without_crs_and_projected_coordinates_is_rejected(tmp_path):
     with pytest.raises(GeoFileError, match="outside lon/lat range"):
         register_geo_file("nocrs", path)
     assert list_geo_files() == []
+
+
+@pytest.mark.parametrize("radius", [0, -5, float("nan"), float("inf"), "far", None])
+def test_invalid_search_radius_is_rejected_like_buffer_source(utm_file, radius):
+    with pytest.raises(ValueError, match="search_radius_m"):
+        register_geo_file("plots", utm_file).find_by_point(-16.605, -49.265, radius)
+
+
+def test_returned_candidate_always_touches_the_queried_point(tmp_path):
+    """The index and the returned geometry are the same repaired shape: no silent mismatch."""
+    from shapely.geometry import Point as P, shape
+    bowtie = Polygon([(0, 0), (1, 1), (1, 0), (0, 1)])
+    valid = Polygon([(2, 0), (3, 0), (3, 1), (2, 1)])
+    holed = Polygon([(4, 0), (6, 0), (6, 2), (4, 2)], [[(4.5, 0.5), (5.5, 0.5), (5.5, 1.5), (4.5, 1.5)]])
+    source = register_geo_file("mix", write(tmp_path, [bowtie, valid, holed], name="mix.geojson", id=["b", "v", "h"]))
+    grid = [(x / 10, y / 10) for x in range(-5, 70, 3) for y in range(-5, 25, 3)]
+    hits = 0
+    for lon, lat in grid:
+        for cand in source.find_by_point(lat, lon):
+            hits += 1
+            assert shape(cand.geometry).distance(P(lon, lat)) == 0.0, (lon, lat, cand.candidate_id)
+    assert hits > 20
+    assert source.find_by_point(0.1, 0.3) == []        # wedge between the repaired triangles
+    assert source.find_by_point(1.0, 5.0) == []        # inside the hole
+    assert [c.candidate_id for c in source.find_by_point(0.5, 0.2)] == ["mix:b"]
