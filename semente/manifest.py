@@ -63,6 +63,15 @@ def _parse_property_sources(value: Any) -> list[str]:
     raise ValueError(f"property_sources must be a string or a list of strings, got {value!r}")
 
 
+def _parse_geo_files(value: Any) -> dict[str, str]:
+    """None/empty -> {}; a mapping of name -> path (strings) as is; otherwise ValueError."""
+    if not value:
+        return {}
+    if isinstance(value, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in value.items()):
+        return dict(value)
+    raise ValueError(f"geo_files must be a mapping of name -> file path, got {value!r}")
+
+
 @dataclass
 class Manifest:
     """Parsed ``semente.yaml`` — app-level configuration."""
@@ -80,6 +89,11 @@ class Manifest:
     a2a: dict[str, Any] = field(default_factory=dict)
     # Enabled property source keys (see semente.property_sources).
     property_sources: list[str] = field(default_factory=list)
+    # Custom feature (ROI) interfaces, name -> {description, attributes}; validated at load
+    # (see semente.features). Not the same as the ``features`` toggles above.
+    feature_types: dict[str, Any] = field(default_factory=dict)
+    # Geo files registered as global feature sources, name -> path relative to the manifest.
+    geo_files: dict[str, str] = field(default_factory=dict)
     # Directory the manifest was loaded from (not serialized); used to resolve
     # relative paths such as ``features.terms-acceptance.file``.
     source_dir: Path | None = field(default=None, compare=False, repr=False)
@@ -150,6 +164,10 @@ class Manifest:
                 features_data["terms-acceptance"] = TermsConfig(**terms_val)
             else:
                 features_data["terms-acceptance"] = TermsConfig(enable=bool(terms_val))
+        from semente.features.model import parse_feature_types
+
+        feature_types = data.get("feature_types") or {}
+        parse_feature_types(feature_types)  # fail fast on a bad definition
         manifest = cls(
             name=data.get("name", "semente-app"),
             language=data.get("language", "en"),
@@ -161,6 +179,8 @@ class Manifest:
             models=data.get("models", {}),
             a2a=data.get("a2a") or {},
             property_sources=_parse_property_sources(data.get("property_sources")),
+            feature_types=feature_types,
+            geo_files=_parse_geo_files(data.get("geo_files")),
             source_dir=Path(path).resolve().parent,
         )
         log_info(
@@ -196,6 +216,10 @@ class Manifest:
             data["a2a"] = dict(self.a2a)
         if self.property_sources:
             data["property_sources"] = list(self.property_sources)
+        if self.geo_files:
+            data["geo_files"] = dict(self.geo_files)
+        if self.feature_types:
+            data["feature_types"] = dict(self.feature_types)
         return data
 
     def save(self, path: str | Path) -> None:
