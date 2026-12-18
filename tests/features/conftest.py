@@ -17,3 +17,12 @@ def isolated_geo_files(monkeypatch):
     from semente.features import geo_files
 
     monkeypatch.setattr(geo_files, "_geo_files", {})
+
+
+@pytest.fixture(autouse=True)
+def isolated_manager(monkeypatch):
+    from semente.features import manager
+    from semente.features.store import InMemoryFeatureStore
+
+    monkeypatch.setattr(manager, "_manager", None)
+    monkeypatch.setattr(manager, "_default_store", InMemoryFeatureStore)

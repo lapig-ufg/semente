@@ -1,0 +1,231 @@
+import threading
+
+import pytest
+
+from semente.features import manager as manager_module
+from semente.features.manager import FeatureManager, configure, get_manager
+from semente.features.model import (
+    DuplicateFeatureError, FeatureNotFoundError, FeatureValidationError, InvalidGeometryError,
+    RoiNotFoundError, parse_feature_types,
+)
+from semente.features.sources import feature_source
+from semente.features.store import InMemoryFeatureStore
+from semente.manifest import Manifest
+from semente.property_sources import PropertySourceError
+
+SQUARE = {"type": "Polygon", "coordinates": [[[-49.27, -16.61], [-49.26, -16.61], [-49.26, -16.60], [-49.27, -16.60], [-49.27, -16.61]]]}
+OTHER = {"type": "Polygon", "coordinates": [[[-49.25, -16.61], [-49.24, -16.61], [-49.24, -16.60], [-49.25, -16.60], [-49.25, -16.61]]]}
+TYPES = parse_feature_types({"farm": {
+    "description": "A rural property",
+    "attributes": {"owner_name": {"type": "str", "required": True}, "herd_size": {"type": "int", "default": 0},
+                   "crop": {"type": "str", "choices": ["soy", "corn"]}}}})
+
+
+def src(key, result=None, error=None):
+    def hook(lat, lon):
+        if error:
+            raise error
+        return result
+    return feature_source(key, register=False)(hook)
+
+
+def make(*sources):
+    return FeatureManager(TYPES, InMemoryFeatureStore(), sources=lambda: list(sources))
+
+
+def test_full_crud_cycle():
+    m = make()
+    created = m.create("farm", owner_id="u1", name="Alpha", attributes={"owner_name": "Ana"}, geometry=SQUARE)
+    assert created.attributes == {"owner_name": "Ana", "herd_size": 0}
+    assert created.source == "manual" and created.area_ha > 0 and created.created_at == created.updated_at
+    assert m.get(created.id, "u1") == created and m.list(owner_id="u1") == [created]
+    updated = m.update(created.id, owner_id="u1", name="Beta", attributes={"herd_size": 5, "crop": "soy"})
+    assert (updated.name, updated.attributes["herd_size"], updated.attributes["crop"]) == ("Beta", 5, "soy")
+    assert updated.attributes["owner_name"] == "Ana" and updated.created_at == created.created_at
+    m.delete(created.id, "u1")
+    assert m.get(created.id) is None and m.list() == []
+
+
+def test_create_by_point_uses_first_source_with_results():
+    empty, hit, never = src("a"), src("b", {"type": "Feature", "id": "P1", "properties": {"name": "Plot 1"}, "geometry": SQUARE}), src("c", OTHER)
+    f = make(empty, hit, never).create("farm", attributes={"owner_name": "Ana"}, latitude=-16.605, longitude=-49.265)
+    assert (f.source, f.source_id, f.name, f.geometry) == ("b", "P1", "Plot 1", SQUARE)
+    assert f.area_ha > 0
+
+
+def test_explicit_name_wins_over_source_name():
+    hit = src("b", {"type": "Feature", "properties": {"name": "Plot 1"}, "geometry": SQUARE})
+    f = make(hit).create("farm", name="Mine", attributes={"owner_name": "Ana"}, latitude=-16.6, longitude=-49.2)
+    assert f.name == "Mine"
+
+
+def test_failing_source_falls_through_and_all_failing_raises():
+    bad = src("bad", error=PropertySourceError("timeout", "slow"))
+    f = make(bad, src("ok", SQUARE)).create("farm", attributes={"owner_name": "A"}, latitude=-16.6, longitude=-49.2)
+    assert f.source == "ok"
+    with pytest.raises(PropertySourceError, match="slow"):
+        make(bad).create("farm", attributes={"owner_name": "A"}, latitude=-16.6, longitude=-49.2)
+
+
+def test_no_source_finds_roi():
+    with pytest.raises(RoiNotFoundError):
+        make(src("a")).create("farm", attributes={"owner_name": "A"}, latitude=-16.6, longitude=-49.2)
+
+
+def test_invalid_coordinate_propagates():
+    with pytest.raises(ValueError, match="Invalid coordinate"):
+        make(src("a", SQUARE)).create("farm", attributes={"owner_name": "A"}, latitude=95, longitude=0)
+
+
+@pytest.mark.parametrize("kwargs", [
+    {}, {"geometry": SQUARE, "latitude": -16.6, "longitude": -49.2}, {"latitude": -16.6}, {"longitude": -49.2},
+])
+def test_exactly_one_location_input(kwargs):
+    with pytest.raises(FeatureValidationError, match="either a geometry or both"):
+        make(src("a", SQUARE)).create("farm", attributes={"owner_name": "A"}, **kwargs)
+
+
+def test_unknown_type_lists_known():
+    with pytest.raises(FeatureValidationError, match=r"unknown feature type 'cow' \(known: farm\)"):
+        make().create("cow", geometry=SQUARE)
+
+
+def test_invalid_attributes_and_geometry_do_not_store_or_query_sources():
+    called = []
+    m = make(feature_source("s", register=False)(lambda a, b: called.append(1)))
+    with pytest.raises(FeatureValidationError, match="owner_name is required"):
+        m.create("farm", latitude=-16.6, longitude=-49.2)
+    assert not called
+    with pytest.raises(FeatureValidationError, match="herd_size must be int"):
+        m.create("farm", attributes={"owner_name": "A", "herd_size": "many"}, geometry=SQUARE)
+    with pytest.raises(InvalidGeometryError):
+        m.create("farm", attributes={"owner_name": "A"}, geometry={"type": "Point", "coordinates": [0, 0]})
+    bowtie = {"type": "Polygon", "coordinates": [[[0, 0], [1, 1], [1, 0], [0, 1], [0, 0]]]}
+    with pytest.raises(InvalidGeometryError):
+        m.create("farm", attributes={"owner_name": "A"}, geometry=bowtie)
+    assert m.list() == []
+
+
+def test_duplicate_and_bad_id():
+    m = make()
+    m.create("farm", id="x", attributes={"owner_name": "A"}, geometry=SQUARE)
+    with pytest.raises(DuplicateFeatureError):
+        m.create("farm", id="x", attributes={"owner_name": "B"}, geometry=OTHER)
+    for bad in ("", "y" * 65):
+        with pytest.raises(FeatureValidationError, match="id must be"):
+            m.create("farm", id=bad, attributes={"owner_name": "A"}, geometry=SQUARE)
+
+
+def test_owner_scoping():
+    m = make()
+    f = m.create("farm", owner_id="u1", attributes={"owner_name": "A"}, geometry=SQUARE)
+    m.create("farm", owner_id="u2", attributes={"owner_name": "B"}, geometry=OTHER)
+    assert m.get(f.id, "u2") is None and m.get(f.id) is not None
+    assert [x.id for x in m.list(owner_id="u1")] == [f.id] and len(m.list()) == 2
+    with pytest.raises(FeatureNotFoundError):
+        m.update(f.id, owner_id="u2", name="hack")
+    with pytest.raises(FeatureNotFoundError):
+        m.delete(f.id, owner_id="u2")
+    assert m.get(f.id, "u1").name is None
+
+
+def test_update_merge_none_deletes_and_revalidates():
+    m = make()
+    f = m.create("farm", attributes={"owner_name": "A", "crop": "soy"}, geometry=SQUARE)
+    assert "crop" not in m.update(f.id, attributes={"crop": None}).attributes
+    with pytest.raises(FeatureValidationError, match="crop must be one of"):
+        m.update(f.id, attributes={"crop": "rice"})
+    with pytest.raises(FeatureValidationError, match="owner_name is required"):
+        m.update(f.id, attributes={"owner_name": None})
+    with pytest.raises(FeatureValidationError, match="unknown attribute"):
+        m.update(f.id, attributes={"color": "red"})
+    assert m.get(f.id).attributes["owner_name"] == "A"  # failed updates stored nothing
+
+
+def test_update_geometry_recomputes_area_and_bumps_timestamp(monkeypatch):
+    m = make()
+    f = m.create("farm", attributes={"owner_name": "A"}, geometry=SQUARE)
+    monkeypatch.setattr(manager_module, "_now", lambda: "2099-01-01T00:00:00Z")
+    big = {"type": "Polygon", "coordinates": [[[-49.3, -16.7], [-49.1, -16.7], [-49.1, -16.5], [-49.3, -16.5], [-49.3, -16.7]]]}
+    u = m.update(f.id, geometry=big)
+    assert u.area_ha > f.area_ha and u.updated_at == "2099-01-01T00:00:00Z" and u.created_at == f.created_at
+    with pytest.raises(InvalidGeometryError):
+        m.update(f.id, geometry={"type": "Point", "coordinates": [0, 0]})
+
+
+def test_delete_nonexistent():
+    with pytest.raises(FeatureNotFoundError):
+        make().delete("ghost")
+    m = make()
+    f = m.create("farm", attributes={"owner_name": "A"}, geometry=SQUARE)
+    m.delete(f.id)
+    with pytest.raises(FeatureNotFoundError):
+        m.delete(f.id)
+
+
+def test_concurrent_updates_of_one_feature_lose_nothing():
+    m = make()
+    f = m.create("farm", attributes={"owner_name": "A"}, geometry=SQUARE)
+    results = []
+
+    def bump(i):
+        results.append(m.update(f.id, name=f"n{i}", attributes={"herd_size": i}))
+
+    threads = [threading.Thread(target=bump, args=(i,)) for i in range(1, 11)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(results) == 10 and m.get(f.id).attributes["herd_size"] in range(1, 11)
+
+
+def test_describe_lists_types_attributes_and_sources():
+    text = make(src("plots"), src("buffer")).describe()
+    assert text.startswith("<feature_types>") and text.endswith("</feature_types>")
+    assert "create_feature, get_feature, list_features, update_feature and delete_feature" in text
+    assert "- farm: A rural property. Attributes: owner_name: str, required; herd_size: int, default 0; " \
+           "crop: str, one of soy|corn." in text
+    assert "Sources (priority order): plots, buffer." in text
+    assert FeatureManager({}, InMemoryFeatureStore()).describe() == ""
+
+
+def test_configure_and_get_manager(tmp_path):
+    with pytest.raises(RuntimeError, match="features not configured"):
+        get_manager()
+    assert configure(Manifest(name="t")) is None
+    manifest = Manifest(name="t", feature_types={"farm": {"attributes": {"owner_name": {"type": "str", "required": True}}}})
+    m = configure(manifest)
+    assert get_manager() is m and "farm" in m.types
+    assert isinstance(m.store, InMemoryFeatureStore)  # _default_store patched by the fixture
+    assert configure(Manifest(name="t")) is None
+    with pytest.raises(RuntimeError):
+        get_manager()
+
+
+def test_geo_file_end_to_end_through_manifest(tmp_path, caplog):
+    gpd = pytest.importorskip("geopandas")
+    from shapely.geometry import Polygon
+
+    gdf = gpd.GeoDataFrame({"id": ["a"], "name": ["Alpha"]}, geometry=[Polygon(SQUARE["coordinates"][0])], crs=4326).to_crs(31982)
+    gdf.to_file(tmp_path / "plots.geojson", driver="GeoJSON")
+    (tmp_path / "semente.yaml").write_text(
+        "name: t\nproperty_sources: [plots, buffer]\ngeo_files:\n  plots: plots.geojson\n"
+        "feature_types:\n  farm:\n    attributes:\n      owner_name: {type: str, required: true}\n", encoding="utf-8")
+    m = configure(Manifest.load(tmp_path / "semente.yaml"))
+    assert "Sources (priority order): plots (geo file, 1 polygons), buffer." in m.describe()
+    f = m.create("farm", attributes={"owner_name": "Ana"}, latitude=-16.605, longitude=-49.265)
+    assert (f.source, f.name, f.source_id) == ("plots", "Alpha", "plots:a")
+    outside = m.create("farm", attributes={"owner_name": "Ana"}, latitude=-10.0, longitude=-50.0)
+    assert outside.source == "buffer"  # fell through the geo file to the next source
+
+
+def test_geo_file_not_in_property_sources_warns(tmp_path, monkeypatch):
+    gpd = pytest.importorskip("geopandas")
+    from shapely.geometry import Polygon
+
+    gpd.GeoDataFrame({"id": ["a"]}, geometry=[Polygon(SQUARE["coordinates"][0])], crs=4326).to_file(tmp_path / "p.geojson", driver="GeoJSON")
+    warnings = []
+    monkeypatch.setattr(manager_module, "log_warning", warnings.append)
+    configure(Manifest(name="t", geo_files={"plots": "p.geojson"}, source_dir=tmp_path,
+                       feature_types={"farm": {}}))
+    assert any("plots" in w and "not in property_sources" in w for w in warnings)
