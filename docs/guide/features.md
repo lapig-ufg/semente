@@ -51,8 +51,8 @@ The decorator registers a [property source](property-sources.md) (a `FeatureSour
 same thing), validates coordinates and the returned geometry, builds the
 candidate (id, name and attributes from a Feature's `id`/`properties`) and maps
 failures to `PropertySourceError`. The key must match `[a-z][a-z0-9_]*`; registering a key again
-replaces the previous source, including the built-in `buffer`. The hook must be a plain function (async
-hooks are not supported) and the decorator needs its parentheses: `@feature_source("key")`. Enable it by listing its key in
+replaces the previous source, including the built-in `buffer`. The hook must be a plain function called positionally as `fn(latitude, longitude)` (keyword-only and async
+hooks are rejected) and the decorator needs its parentheses: `@feature_source("key")`. Enable it by listing its key in
 `property_sources`. Use `PropertySourceError("timeout" | "unavailable", ...)` for
 network trouble; the manager then tries the next source. Full example:
 `examples/feature-crud/domain/sources.py` (OpenStreetMap via Overpass).
@@ -76,7 +76,7 @@ list_geo_files(); remove_geo_file("plots")
 ```
 
 Files are reprojected to EPSG:4326 (any input CRS), invalid polygons are repaired
-per part, and the row `id` column (when unique) or the position becomes the
+per part (neighbouring or overlapping parts of one record are dissolved into one valid geometry), and the row `id` column (when unique) or the position becomes the
 candidate id; a `name`/`nome`/`label` column becomes the name. `search_radius_m` is validated (finite, > 0)
 but otherwise ignored: only polygons that contain or touch the point match. A geo file is a
 property source named after it, so it is used by `create_feature` only when its

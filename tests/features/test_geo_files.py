@@ -191,3 +191,30 @@ def test_returned_candidate_always_touches_the_queried_point(tmp_path):
     assert source.find_by_point(0.1, 0.3) == []        # wedge between the repaired triangles
     assert source.find_by_point(1.0, 5.0) == []        # inside the hole
     assert [c.candidate_id for c in source.find_by_point(0.5, 0.2)] == ["mix:b"]
+
+
+def _multi(tmp_path, parts_list, ids):
+    from shapely.geometry import MultiPolygon
+    return write(tmp_path, [MultiPolygon(p) for p in parts_list], name="multi.geojson", id=ids)
+
+
+def _sq(x0, y0, x1, y1):
+    return Polygon([(x0, y0), (x1, y0), (x1, y1), (x0, y1)])
+
+
+@pytest.mark.parametrize("parts, points, expected_area_deg2", [
+    ([_sq(0, 0, 1, 1), _sq(1, 0, 2, 1)], [(0.5, 0.5), (1.5, 0.5)], 2.0),    # neighbours sharing an edge
+    ([_sq(0, 0, 2, 2), _sq(1, 0, 3, 2)], [(0.5, 1.0), (2.5, 1.0)], 6.0),    # overlapping parts: union, no double count
+])
+def test_multi_part_records_become_a_valid_geometry(tmp_path, parts, points, expected_area_deg2):
+    from shapely.geometry import Point as P, shape
+    from semente.features.geometry import validate_geometry
+    source = register_geo_file("m", _multi(tmp_path, [parts], ["r"]))
+    for lon, lat in points:
+        (cand,) = source.find_by_point(lat, lon)
+        validate_geometry(cand.geometry)  # the manager would otherwise skip this source
+        assert shape(cand.geometry).distance(P(lon, lat)) == 0.0
+    from shapely.ops import unary_union
+    returned = shape(source.find_by_id("r").geometry)
+    assert returned.equals(unary_union(parts))
+    assert returned.area == pytest.approx(expected_area_deg2)  # overlap counted once

@@ -42,6 +42,7 @@ class GeoFileSource:
 
     def _load(self) -> None:
         from shapely.geometry import MultiPolygon
+        from shapely.ops import unary_union
         from shapely.strtree import STRtree
 
         from semente.services.geospatial.geojson_io import (
@@ -73,6 +74,8 @@ class GeoFileSource:
                 if not parts:
                     continue
                 shape = parts[0] if len(parts) == 1 else MultiPolygon(parts)
+                if not shape.is_valid:  # neighbouring or overlapping parts of one record: dissolve them
+                    shape = unary_union(parts)
                 raw_id = _clean_label(layer[id_col].iloc[ri]) if id_col is not None else None
                 name = _clean_label(layer[label_col].iloc[ri]) if label_col else None
                 rows.append((shape, raw_id, f"{li}-{ri}", name, records[ri]))

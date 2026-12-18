@@ -54,8 +54,8 @@ O decorator registra uma [fonte de propriedade](property-sources.md) (`FeatureSo
 é o mesmo que ela), valida as coordenadas e a geometria devolvida, monta o
 candidato (id, nome e atributos a partir de `id`/`properties` da Feature) e
 converte falhas em `PropertySourceError`. A chave deve casar com `[a-z][a-z0-9_]*`; registrar uma chave de novo
-substitui a fonte anterior, inclusive a `buffer` embutida. O hook deve ser uma função comum (hooks async
-não são suportados) e o decorator precisa dos parênteses: `@feature_source("key")`. Habilite-a listando a chave em
+substitui a fonte anterior, inclusive a `buffer` embutida. O hook deve ser uma função comum chamada posicionalmente como `fn(latitude, longitude)` (hooks keyword-only e
+async são rejeitados) e o decorator precisa dos parênteses: `@feature_source("key")`. Habilite-a listando a chave em
 `property_sources`. Use `PropertySourceError("timeout" | "unavailable", ...)` para
 problemas de rede; o gerenciador então tenta a próxima fonte. Exemplo completo:
 `examples/feature-crud/domain/sources.py` (OpenStreetMap via Overpass).
@@ -79,7 +79,7 @@ list_geo_files(); remove_geo_file("plots")
 ```
 
 Os arquivos são reprojetados para EPSG:4326 (qualquer CRS de entrada), polígonos
-inválidos são reparados por parte, e a coluna `id` (quando única) ou a posição
+inválidos são reparados por parte (partes vizinhas ou sobrepostas de um mesmo registro são unidas em uma geometria válida), e a coluna `id` (quando única) ou a posição
 vira o id do candidato; uma coluna `name`/`nome`/`label` vira o nome. O `search_radius_m` é validado (finito, > 0) mas
 ignorado: só casam polígonos que contêm ou tocam o ponto. Um arquivo
 geoespacial é uma fonte de propriedade com o nome dele, então só é usado pelo
