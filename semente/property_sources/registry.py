@@ -21,6 +21,14 @@ def register_source(key: str, factory: Callable[[], PropertySource]) -> None:
     _instances.pop(key, None)
 
 
+def unregister_source(key: str) -> None:
+    """Removes a source; raises KeyError for an unregistered key."""
+    if key not in _factories:
+        raise KeyError(f"unknown source {key!r}")
+    del _factories[key]
+    _instances.pop(key, None)
+
+
 def get_source(key: str) -> PropertySource:
     """The shared instance of a source; raises KeyError for an unregistered key."""
     if key not in _factories:
