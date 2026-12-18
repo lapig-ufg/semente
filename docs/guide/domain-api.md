@@ -154,6 +154,15 @@ An engine-free contract for where candidate property boundaries come from
 (a registry, a land-use map, an approximate circle). See
 [Property sources](property-sources.md).
 
+## Features
+
+```python
+from semente.features import feature_source, register_geo_file, get_manager
+```
+
+Generic CRUD of features (ROIs) with config-declared attributes; you write only
+the `@feature_source` hook. See [Features](features.md).
+
 ## The guarantee
 
 `scripts/check_domain_purity.sh` fails CI if any `domain/` or `examples/`

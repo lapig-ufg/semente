@@ -95,6 +95,13 @@ class NationalRegistrySource:
 register_source("registry", NationalRegistrySource)
 ```
 
+## Fontes de uma função e arquivos geoespaciais
+
+No caso comum, `@feature_source(key)` (de `semente.features`) transforma uma função
+`fn(latitude, longitude)` que devolve uma geometria GeoJSON, um candidato, uma lista ou `None`
+em uma fonte registrada. `register_geo_file(name, path)` registra um arquivo geoespacial como
+fonte e `unregister_source(key)` remove qualquer fonte. Veja [Feições](features.md).
+
 ## Registro e configuração
 
 `register_source(key, factory)` registra (ou substitui) uma fonte; a instância é

@@ -22,6 +22,11 @@ features:                    # booleans default to true (terms-acceptance: false
     file: domain/terms.md    # reference terms text (required when enabled)
     url: https://example.com/terms  # optional: link sent in the first message
 property_sources: [buffer]    # optional; enabled property sources, in priority order
+geo_files:                   # optional; geo files registered as global feature sources
+  plots: data/plots.geojson  # path relative to this file
+feature_types:               # optional; custom feature (ROI) interfaces, see Features
+  farm:
+    attributes: { owner_name: { type: str, required: true } }
 models:                      # optional override of env-var model config
   primary: { provider: google, id: gemini-3.5-flash-lite }
   fallback: { provider: ollama, id: gemma4:31b-cloud }
@@ -40,6 +45,8 @@ models:                      # optional override of env-var model config
 | `features` | `dict` | all `true` (except `terms-acceptance`) | Feature toggles (see below). |
 | `models` | `dict` | — | Overrides the `.env` model config. |
 | `property_sources` | `list` (or one `str`) | `[buffer]` when omitted or empty | Keys of the enabled [property sources](property-sources.md), in priority order. A single string is one key; anything other than a string or list of strings raises `ValueError`. `SEMENTE_PROPERTY_SOURCES` takes precedence (ignored if it holds only separators). |
+| `geo_files` | `dict` (name → path) | `{}` | Geo files registered as global [feature sources](features.md#_3-geo-files-as-a-global-source); paths are relative to the manifest; a missing or corrupted file stops startup. Needs the `geo` extra. |
+| `feature_types` | `dict` (name → definition) | `{}` | Custom [feature](features.md) interfaces (`description`, typed `attributes`). Validated at load (`ValueError` with the path). When present, the harness adds the feature CRUD tools and describes the types to the agent. |
 
 ## Engine resolution
 

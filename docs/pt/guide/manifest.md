@@ -22,6 +22,11 @@ features:                    # booleanos valem true por padrão (terms-acceptanc
     file: domain/terms.md    # texto de referência dos termos (obrigatório se habilitado)
     url: https://example.com/terms  # opcional: link enviado na primeira mensagem
 property_sources: [buffer]    # opcional; fontes de propriedade habilitadas, por prioridade
+geo_files:                   # opcional; arquivos geoespaciais registrados como fontes globais de feição
+  plots: data/plots.geojson  # caminho relativo a este arquivo
+feature_types:               # opcional; interfaces de feição (ROI) customizadas, veja Feições
+  farm:
+    attributes: { owner_name: { type: str, required: true } }
 models:                      # sobrescrita opcional da configuração de modelo por variáveis de ambiente
   primary: { provider: google, id: gemini-3.5-flash-lite }
   fallback: { provider: ollama, id: gemma4:31b-cloud }
@@ -40,6 +45,8 @@ models:                      # sobrescrita opcional da configuração de modelo 
 | `features` | `dict` | todas `true` (exceto `terms-acceptance`) | Interruptores de features (veja abaixo). |
 | `models` | `dict` | — | Sobrescreve a configuração de modelo do `.env`. |
 | `property_sources` | `list` (ou uma `str`) | `[buffer]` quando omitido ou vazio | Chaves das [fontes de propriedade](property-sources.md) habilitadas, por prioridade. Uma string única é uma chave; qualquer valor que não seja string ou lista de strings levanta `ValueError`. A variável `SEMENTE_PROPERTY_SOURCES` tem precedência (ignorada se só tiver separadores). |
+| `geo_files` | `dict` (nome → caminho) | `{}` | Arquivos geoespaciais registrados como [fontes de feição](features.md#_3-arquivos-geoespaciais-como-fonte-global) globais; os caminhos são relativos ao manifesto; um arquivo ausente ou corrompido interrompe a inicialização. Requer o extra `geo`. |
+| `feature_types` | `dict` (nome → definição) | `{}` | Interfaces de [feição](features.md) customizadas (`description`, `attributes` tipados). Validado no carregamento (`ValueError` com o caminho). Quando presente, o harness adiciona as ferramentas de CRUD de feições e descreve os tipos ao agente. |
 
 ## Resolução da engine
 

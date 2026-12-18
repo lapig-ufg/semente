@@ -155,6 +155,15 @@ Um contrato sem engine para a origem dos candidatos a limite de propriedade
 (um cadastro, um mapa de uso do solo, um círculo aproximado). Veja
 [Fontes de propriedade](property-sources.md).
 
+## Feições
+
+```python
+from semente.features import feature_source, register_geo_file, get_manager
+```
+
+CRUD genérico de feições (ROIs) com atributos declarados no manifesto; você
+escreve apenas o hook `@feature_source`. Veja [Feições](features.md).
+
 ## A garantia
 
 O `scripts/check_domain_purity.sh` faz o CI falhar se qualquer módulo de

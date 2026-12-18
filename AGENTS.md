@@ -32,6 +32,7 @@ uv venv .venv && source .venv/bin/activate   # install: uv pip install -e ".[dev
 
 - `semente.core.harness.Harness` owns a full user turn; every channel calls `get_harness().run(...)`. Agent construction: `semente/agents/build_agent.py`; programmatic app assembly: `semente/build.py` (`build_app(manifest)` → FastAPI ASGI).
 - `semente` CLI (`semente/cli/`): `init`, `feature <name> --enable|--disable`, `channel <name> --enable|--disable`, `provider`, `status`, `launch streamlit|whatsapp [--demo]`. Toggling edits the manifest only; API keys go to `.env` via `provider key`.
+- `semente/features/`: generic feature (ROI) CRUD. Manifest `feature_types` + `geo_files` (unrelated to the `features:` toggles) add CRUD tools and a `<feature_types>` description to the agent (`_with_features` in `build_agent.py`); the ROI hook is `@feature_source` over a `PropertySource`. See `docs/guide/features.md`.
 
 ## Docs site
 

@@ -95,6 +95,13 @@ class NationalRegistrySource:
 register_source("registry", NationalRegistrySource)
 ```
 
+## One-function sources and geo files
+
+For the common case, `@feature_source(key)` (from `semente.features`) turns a
+function `fn(latitude, longitude)` returning a GeoJSON geometry, a candidate, a list or `None`
+into a registered source. `register_geo_file(name, path)` registers a geo file as a
+source and `unregister_source(key)` removes any source. See [Features](features.md).
+
 ## Registry and configuration
 
 `register_source(key, factory)` registers (or replaces) a source; the instance is

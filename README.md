@@ -202,6 +202,7 @@ where the release workflow reads it.
 | [Domain API](docs/guide/domain-api.md) | The engine-free import surface |
 | [Manifest Reference](docs/guide/manifest.md) | Every `semente.yaml` option |
 | [Property Sources](docs/guide/property-sources.md) | Contract for candidate property boundaries |
+| [Features](docs/guide/features.md) | Generic ROI CRUD, custom attributes, geo files as sources |
 | [CLI Reference](docs/guide/cli.md) | `init`, `feature`, `channel`, `provider`, `status`, `launch` |
 | [Feedback & Fine-Tuning](docs/guide/feedback.md) | DPO/SFT capture loop |
 | [Prompts & i18n](docs/guide/prompts.md) | YAML prompts + localization |
