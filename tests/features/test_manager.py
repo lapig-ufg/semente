@@ -4,6 +4,7 @@ import pytest
 
 from semente.features import geo_files as geo_files_module
 from semente.features import manager as manager_module
+from semente.features.geometry import area_ha
 from semente.features.manager import FeatureManager, configure, get_manager
 from semente.features.model import (
     DuplicateFeatureError, FeatureNotFoundError, FeatureValidationError, InvalidGeometryError,
@@ -330,3 +331,47 @@ def test_describe_pluralizes_polygons(tmp_path):
     two, one = register_geo_file("two", tmp_path / "two.geojson"), register_geo_file("one", tmp_path / "one.geojson")
     text = make(two, one).describe()
     assert "two (geo file, 2 polygons), one (geo file, 1 polygon)" in text
+
+
+@pytest.mark.parametrize("parts", [
+    [[(0.0, 0.0), (0.01, 0.0), (0.01, 0.01), (0.0, 0.01)], [(0.01, 0.0), (0.02, 0.0), (0.02, 0.01), (0.01, 0.01)]],   # shared edge
+    [[(0.0, 0.0), (0.02, 0.0), (0.02, 0.02), (0.0, 0.02)], [(0.01, 0.0), (0.03, 0.0), (0.03, 0.02), (0.01, 0.02)]],   # overlap
+])
+def test_neighbouring_or_overlapping_parts_are_created_from_the_geo_file_not_the_next_source(tmp_path, parts):
+    gpd = pytest.importorskip("geopandas")
+    from shapely.geometry import MultiPolygon, Point, Polygon, shape
+    from semente.features.geo_files import register_geo_file
+    from semente.property_sources import BufferSource
+    polys = [Polygon(p) for p in parts]
+    gpd.GeoDataFrame({"id": ["r"]}, geometry=[MultiPolygon(polys)], crs=4326).to_file(tmp_path / "m.geojson", driver="GeoJSON")
+    source = register_geo_file("m", tmp_path / "m.geojson")
+    m = make(source, BufferSource())
+    for part in polys:
+        c = part.representative_point()
+        f = m.create("farm", attributes={"owner_name": "A"}, latitude=c.y, longitude=c.x)
+        assert f.source == "m" and f.area_ha > 0 and shape(f.geometry).distance(Point(c.x, c.y)) == 0.0
+    first = polys[0].representative_point()
+    union_ha = m.create("farm", attributes={"owner_name": "A"}, latitude=first.y, longitude=first.x).area_ha
+    parts_ha = sum(area_ha({"type": "Polygon", "coordinates": [[list(c) for c in p.exterior.coords]]}) for p in polys)
+    assert union_ha <= parts_ha + 0.01
+    if polys[0].intersects(polys[1]) and polys[0].intersection(polys[1]).area > 0:
+        assert union_ha < parts_ha  # overlap is counted once
+
+
+def test_skipping_an_invalid_candidate_warns_with_source_and_reason(monkeypatch):
+    warnings = []
+    monkeypatch.setattr(manager_module, "log_warning", warnings.append)
+    bowtie = {"type": "Polygon", "coordinates": [[[0, 0], [1, 1], [1, 0], [0, 1], [0, 0]]]}
+    pytest.importorskip("shapely")
+    with pytest.raises(RoiNotFoundError):
+        make(_RawSource("rawsrc", bowtie)).create("farm", attributes={"owner_name": "A"}, latitude=-16.6, longitude=-49.2)
+    assert any("rawsrc" in w and "invalid geometry" in w and "Self-intersection" in w for w in warnings)
+
+
+def test_update_with_non_mapping_attributes_is_a_validation_error():
+    m = make()
+    f = m.create("farm", attributes={"owner_name": "A"}, geometry=SQUARE)
+    for bad in ([1], "x", 5):
+        with pytest.raises(FeatureValidationError, match="attributes must be a mapping"):
+            m.update(f.id, attributes=bad)
+    assert m.get(f.id).attributes["owner_name"] == "A"

@@ -130,9 +130,13 @@ def test_wrong_argument_types_come_back_as_errors(tools, lat, lon):
     assert "error" in out
 
 
-def test_non_string_attributes_json_is_an_error(tools):
-    out = call(tools, "create_feature", {"feature_type": "farm", "attributes_json": 5, "latitude": -16.6, "longitude": -49.2})
-    assert "error" in out
+@pytest.mark.parametrize("name", ["create_feature", "update_feature"])
+def test_non_string_attributes_json_is_a_clear_error(tools, name):
+    fid = call(tools, "create_feature", {"feature_type": "farm", "attributes_json": '{"owner_name": "A"}',
+                                         "latitude": -16.6, "longitude": -49.2})["feature"]["id"]
+    args = {"feature_type": "farm", "latitude": -16.6, "longitude": -49.2} if name == "create_feature" else {"feature_id": fid}
+    out = call(tools, name, {**args, "attributes_json": 5})
+    assert out["error"] == "attributes_json must be a string containing a JSON object"
 
 
 def test_attributes_json_size_limit(tools):

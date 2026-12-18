@@ -128,6 +128,8 @@ def test_hook_arity_and_async_are_checked_at_decoration():
 
     with pytest.raises(TypeError, match="async"):
         feature_source("a", register=False)(hook)
+    with pytest.raises(TypeError, match="must accept"):  # called positionally: keyword-only hooks are rejected
+        feature_source("a", register=False)(lambda *, latitude, longitude: None)
     assert feature_source("ok", register=False)(lambda lat, lon, extra=1: None).key == "ok"
 
 

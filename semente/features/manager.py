@@ -146,6 +146,8 @@ class FeatureManager:
         """
         _check_name(name)
         _check_owner(owner_id)
+        if attributes is not None and not isinstance(attributes, dict):
+            raise FeatureValidationError(f"attributes must be a mapping, got {type(attributes).__name__}")
         with self._lock:
             current = self.get(feature_id, owner_id)
             if current is None:

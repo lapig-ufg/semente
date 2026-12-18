@@ -44,7 +44,9 @@ def _id(feature_id) -> str:
 
 
 def _attributes(attributes_json: str) -> dict:
-    if isinstance(attributes_json, str) and len(attributes_json) > MAX_ATTRIBUTES_JSON:
+    if not isinstance(attributes_json, str):
+        raise FeatureValidationError("attributes_json must be a string containing a JSON object")
+    if len(attributes_json) > MAX_ATTRIBUTES_JSON:
         raise FeatureValidationError(f"attributes_json must be at most {MAX_ATTRIBUTES_JSON} characters")
     try:
         value = json.loads(attributes_json or "{}")
