@@ -129,6 +129,8 @@ class FeatureType(BaseModel):
         Raises:
             FeatureValidationError: listing every problem.
         """
+        if values is not None and not isinstance(values, dict):
+            raise FeatureValidationError(f"{self.name}: attributes must be a mapping, got {type(values).__name__}")
         values = dict(values or {})
         problems = []
         unknown = sorted(set(values) - set(self.attributes))
@@ -202,5 +204,6 @@ def parse_feature_types(raw: Any) -> dict[str, FeatureType]:
         try:
             types[name] = FeatureType(name=name, **definition)
         except (ValidationError, ValueError, TypeError) as exc:
-            raise ValueError(f"feature_types.{name}: {exc}") from exc
+            detail = "\n".join(l for l in str(exc).splitlines() if not l.lstrip().startswith("For further information"))
+            raise ValueError(f"feature_types.{name}: {detail}") from exc
     return types

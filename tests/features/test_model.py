@@ -97,3 +97,9 @@ def test_empty_config():
 def test_attribute_spec_check_ok():
     assert AttributeSpec(type="str").check("a", "x") is None
     assert isinstance(FeatureType(name="a"), FeatureType)
+
+
+def test_config_errors_do_not_carry_the_pydantic_url():
+    with pytest.raises(ValueError) as exc:
+        parse_feature_types({"farm": {"attributes": {"a": "decimal"}}})
+    assert "errors.pydantic.dev" not in str(exc.value) and "feature_types.farm" in str(exc.value)

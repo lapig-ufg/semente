@@ -35,6 +35,11 @@ def _check_point(latitude, longitude) -> None:
             raise FeatureValidationError(f"{label} must be a number between -{limit} and {limit}, got {value!r}")
 
 
+def _check_owner(owner_id) -> None:
+    if owner_id is not None and not isinstance(owner_id, str):
+        raise FeatureValidationError(f"owner_id must be a string or None, got {type(owner_id).__name__}")
+
+
 def _check_name(name: Optional[str]) -> None:
     if name is not None and (not isinstance(name, str) or len(name) > MAX_NAME_LENGTH):
         raise FeatureValidationError(f"name must be a string of at most {MAX_NAME_LENGTH} characters")
@@ -104,6 +109,7 @@ class FeatureManager:
         if by_point:
             _check_point(latitude, longitude)
         _check_name(name)
+        _check_owner(owner_id)
         if id is not None and not (isinstance(id, str) and 0 < len(id) <= 64):
             raise FeatureValidationError("id must be a string of 1 to 64 characters")
         values = ftype.validate_attributes(attributes)
@@ -139,6 +145,7 @@ class FeatureManager:
             FeatureValidationError: invalid attributes or geometry.
         """
         _check_name(name)
+        _check_owner(owner_id)
         with self._lock:
             current = self.get(feature_id, owner_id)
             if current is None:
@@ -164,7 +171,7 @@ class FeatureManager:
         if not self.types:
             return ""
         geo = {info["name"]: info for info in list_geo_files()}
-        sources = [f"{s.key} (geo file, {geo[s.key]['features']} polygons)" if s.key in geo else s.key
+        sources = [f"{s.key} (geo file, {geo[s.key]['features']} polygon{'s' * (geo[s.key]['features'] != 1)})" if s.key in geo else s.key
                    for s in self._sources()]
         lines = [t.describe() for t in self.types.values()]
         return "\n".join(["<feature_types>", _PREAMBLE, "Types:", *lines,

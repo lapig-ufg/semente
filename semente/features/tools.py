@@ -37,6 +37,12 @@ def _owner(run_context) -> str:
     return user_id
 
 
+def _id(feature_id) -> str:
+    if not isinstance(feature_id, str):
+        raise FeatureValidationError(f"feature_id must be a string, got {type(feature_id).__name__}")
+    return feature_id
+
+
 def _attributes(attributes_json: str) -> dict:
     if isinstance(attributes_json, str) and len(attributes_json) > MAX_ATTRIBUTES_JSON:
         raise FeatureValidationError(f"attributes_json must be at most {MAX_ATTRIBUTES_JSON} characters")
@@ -74,7 +80,7 @@ def feature_tools(manager: FeatureManager) -> list[Tool]:
     @tool(description=get_tool_description("feature_tools", "get_feature"))
     def get_feature(run_context, feature_id: str) -> str:
         def run():
-            feature = manager.get(feature_id, _owner(run_context))
+            feature = manager.get(_id(feature_id), _owner(run_context))
             return {"feature": feature.summary()} if feature else {"error": f"feature {feature_id!r} not found"}
         return _guarded(run)
 
@@ -90,7 +96,7 @@ def feature_tools(manager: FeatureManager) -> list[Tool]:
                        use_geo_input: bool = False) -> str:
         def run():
             geometry = _geo_geometry(run_context) if use_geo_input else None
-            feature = manager.update(feature_id, owner_id=_owner(run_context), name=name or None,
+            feature = manager.update(_id(feature_id), owner_id=_owner(run_context), name=name or None,
                                      attributes=_attributes(attributes_json), geometry=geometry)
             return {"feature": feature.summary()}
         return _guarded(run)
@@ -98,7 +104,7 @@ def feature_tools(manager: FeatureManager) -> list[Tool]:
     @tool(description=get_tool_description("feature_tools", "delete_feature"))
     def delete_feature(run_context, feature_id: str) -> str:
         def run():
-            manager.delete(feature_id, _owner(run_context))
+            manager.delete(_id(feature_id), _owner(run_context))
             return {"deleted": feature_id}
         return _guarded(run)
 

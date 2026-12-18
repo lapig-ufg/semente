@@ -274,7 +274,7 @@ def test_geo_file_end_to_end_through_manifest(tmp_path, caplog):
         "name: t\nproperty_sources: [plots, buffer]\ngeo_files:\n  plots: plots.geojson\n"
         "feature_types:\n  farm:\n    attributes:\n      owner_name: {type: str, required: true}\n", encoding="utf-8")
     m = configure(Manifest.load(tmp_path / "semente.yaml"))
-    assert "Sources (priority order): plots (geo file, 1 polygons), buffer." in m.describe()
+    assert "Sources (priority order): plots (geo file, 1 polygon), buffer." in m.describe()
     f = m.create("farm", attributes={"owner_name": "Ana"}, latitude=-16.605, longitude=-49.265)
     assert (f.source, f.name, f.source_id) == ("plots", "Alpha", "plots:a")
     outside = m.create("farm", attributes={"owner_name": "Ana"}, latitude=-10.0, longitude=-50.0)
@@ -291,3 +291,42 @@ def test_geo_file_not_in_property_sources_warns(tmp_path, monkeypatch):
     configure(Manifest(name="t", geo_files={"plots": "p.geojson"}, source_dir=tmp_path,
                        feature_types={"farm": {}}))
     assert any("plots" in w and "not in property_sources" in w for w in warnings)
+
+
+def test_decorator_source_with_invalid_geometry_does_not_block_the_chain():
+    bowtie = {"type": "Polygon", "coordinates": [[[0, 0], [1, 1], [1, 0], [0, 1], [0, 0]]]}
+    attrs = {"owner_name": "A"}
+    with pytest.raises(RoiNotFoundError):
+        make(src("bad", bowtie), src("none")).create("farm", attributes=attrs, latitude=-16.6, longitude=-49.2)
+    assert make(src("bad", bowtie), src("good", SQUARE)).create("farm", attributes=attrs, latitude=-16.6, longitude=-49.2).source == "good"
+
+
+def test_failing_hook_with_no_other_result_still_raises_the_source_error():
+    """Availability failures keep the documented semantics: re-raised when no source found anything."""
+    down = src("down", error=PropertySourceError("unavailable", "registry down"))
+    with pytest.raises(PropertySourceError, match="registry down"):
+        make(down, src("none")).create("farm", attributes={"owner_name": "A"}, latitude=-16.6, longitude=-49.2)
+
+
+@pytest.mark.parametrize("kwargs, msg", [
+    ({"attributes": [1]}, "attributes must be a mapping, got list"),
+    ({"attributes": "x"}, "attributes must be a mapping"),
+    ({"owner_id": 5, "attributes": {"owner_name": "A"}}, "owner_id must be a string or None, got int"),
+])
+def test_wrong_container_types_are_validation_errors(kwargs, msg):
+    with pytest.raises(FeatureValidationError, match=msg):
+        make().create("farm", geometry=SQUARE, **kwargs)
+    f = make().create("farm", geometry=SQUARE, attributes={"owner_name": "A"})
+    with pytest.raises(FeatureValidationError, match="owner_id must be"):
+        make().update(f.id, owner_id=5)
+
+
+def test_describe_pluralizes_polygons(tmp_path):
+    gpd = pytest.importorskip("geopandas")
+    from shapely.geometry import Polygon
+    from semente.features.geo_files import register_geo_file
+    gpd.GeoDataFrame({"id": ["a", "b"]}, geometry=[Polygon(SQUARE["coordinates"][0]), Polygon(OTHER["coordinates"][0])], crs=4326).to_file(tmp_path / "two.geojson", driver="GeoJSON")
+    gpd.GeoDataFrame({"id": ["a"]}, geometry=[Polygon(SQUARE["coordinates"][0])], crs=4326).to_file(tmp_path / "one.geojson", driver="GeoJSON")
+    two, one = register_geo_file("two", tmp_path / "two.geojson"), register_geo_file("one", tmp_path / "one.geojson")
+    text = make(two, one).describe()
+    assert "two (geo file, 2 polygons), one (geo file, 1 polygon)" in text

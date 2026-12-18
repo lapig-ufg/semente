@@ -139,3 +139,14 @@ def test_attributes_json_size_limit(tools):
     big = json.dumps({"owner_name": "x" * 10_001})
     out = call(tools, "create_feature", {"feature_type": "farm", "attributes_json": big, "latitude": -16.6, "longitude": -49.2})
     assert "at most 10000 characters" in out["error"]
+
+
+@pytest.mark.parametrize("name", ["get_feature", "update_feature", "delete_feature"])
+@pytest.mark.parametrize("bad", [{"a": 1}, 5, ["x"]])
+def test_non_string_feature_id_is_an_error_with_a_sql_store(tmp_path, name, bad):
+    from sqlalchemy import create_engine
+    from semente.features.store import SqlFeatureStore
+    engine = create_engine(f"sqlite:///{tmp_path}/t.db")
+    manager = FeatureManager(TYPES, SqlFeatureStore(engine))
+    sql_tools = {t.name: t for t in feature_tools(manager)}
+    assert "feature_id must be a string" in call(sql_tools, name, {"feature_id": bad})["error"]

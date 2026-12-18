@@ -100,7 +100,7 @@ def test_geo_file_in_manifest_is_described_to_the_agent(tmp_path, store):
     provider = _FakeProvider(["ok"])
     agent.provider = provider
     agent.run(AgentInput(text="hi", session_state={}))
-    assert "plots (geo file, 1 polygons), buffer" in provider.calls[0]["system"]
+    assert "plots (geo file, 1 polygon), buffer" in provider.calls[0]["system"]
 
 
 def test_geo_files_load_at_startup_even_without_feature_types(tmp_path, store):
