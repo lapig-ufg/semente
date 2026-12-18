@@ -89,7 +89,7 @@ def test_other_users_cannot_see_or_touch(tools):
     ({"feature_type": "cow", "latitude": -16.6, "longitude": -49.2}, "unknown feature type"),
     ({"feature_type": "farm", "attributes_json": '{"owner_name": "A"}'}, "send a geospatial file"),
     ({"feature_type": "farm", "attributes_json": '{"owner_name": "A"}', "latitude": -16.6}, "both latitude and longitude"),
-    ({"feature_type": "farm", "attributes_json": '{"owner_name": "A"}', "latitude": 95.0, "longitude": 0.0}, "Invalid coordinate"),
+    ({"feature_type": "farm", "attributes_json": '{"owner_name": "A"}', "latitude": 95.0, "longitude": 0.0}, "latitude must be a number between -90 and 90"),
     ({"feature_type": "farm", "attributes_json": '{"owner_name": "A"}', "latitude": -20.0, "longitude": -49.2}, "no source returned"),
 ])
 def test_errors_come_back_as_json_never_raise(tools, args, fragment):
@@ -101,3 +101,41 @@ def test_geo_input_without_polygon_is_an_error(tools):
     assert "no polygon" in call(tools, "create_feature", {"feature_type": "farm", "attributes_json": '{"owner_name": "A"}'}, ctx(geo=point))["error"]
     fid = call(tools, "create_feature", {"feature_type": "farm", "attributes_json": '{"owner_name": "A"}', "latitude": -16.6, "longitude": -49.2})["feature"]["id"]
     assert "error" in call(tools, "update_feature", {"feature_id": fid, "use_geo_input": True})  # no geo input at all
+
+
+@pytest.mark.parametrize("user", [None, ""])
+@pytest.mark.parametrize("name, args", [
+    ("create_feature", {"feature_type": "farm", "attributes_json": '{"owner_name": "A"}', "latitude": -16.6, "longitude": -49.2}),
+    ("get_feature", {"feature_id": "x"}),
+    ("list_features", {}),
+    ("update_feature", {"feature_id": "x", "name": "n"}),
+    ("delete_feature", {"feature_id": "x"}),
+])
+def test_tools_fail_closed_without_user_id(tools, name, args, user):
+    assert "user_id" in call(tools, name, args, ctx(user))["error"]
+
+
+def test_tools_never_touch_ownerless_features_without_user_id(tools):
+    manager_tools = tools
+    fid = call(manager_tools, "create_feature", {"feature_type": "farm", "attributes_json": '{"owner_name": "A"}',
+                                                  "latitude": -16.6, "longitude": -49.2})["feature"]["id"]
+    assert "user_id" in call(manager_tools, "delete_feature", {"feature_id": fid}, ctx(None))["error"]
+    assert call(manager_tools, "get_feature", {"feature_id": fid})["feature"]["id"] == fid
+
+
+@pytest.mark.parametrize("lat, lon", [("abc", -49.2), (-16.6, "x"), ([1], 2)])
+def test_wrong_argument_types_come_back_as_errors(tools, lat, lon):
+    out = call(tools, "create_feature", {"feature_type": "farm", "attributes_json": '{"owner_name": "A"}',
+                                         "latitude": lat, "longitude": lon})
+    assert "error" in out
+
+
+def test_non_string_attributes_json_is_an_error(tools):
+    out = call(tools, "create_feature", {"feature_type": "farm", "attributes_json": 5, "latitude": -16.6, "longitude": -49.2})
+    assert "error" in out
+
+
+def test_attributes_json_size_limit(tools):
+    big = json.dumps({"owner_name": "x" * 10_001})
+    out = call(tools, "create_feature", {"feature_type": "farm", "attributes_json": big, "latitude": -16.6, "longitude": -49.2})
+    assert "at most 10000 characters" in out["error"]

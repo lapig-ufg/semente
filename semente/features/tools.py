@@ -14,6 +14,9 @@ from semente.property_sources import PropertySourceError
 from semente.tools import Tool, tool
 
 
+MAX_ATTRIBUTES_JSON = 10_000
+
+
 def _json(data: dict) -> str:
     return json.dumps(data, ensure_ascii=False)
 
@@ -22,11 +25,21 @@ def _guarded(call: Callable[[], dict]) -> str:
     """Runs ``call`` and returns its JSON; known errors become ``{"error": ...}`` for the model."""
     try:
         return _json(call())
-    except (FeatureError, PropertySourceError, ValueError) as exc:  # includes bad JSON and invalid coordinates
+    except (FeatureError, PropertySourceError, ValueError, TypeError) as exc:  # bad JSON, wrong argument types
         return _json({"error": str(exc)})
 
 
+def _owner(run_context) -> str:
+    """The calling user; tools fail closed without one instead of acting on every user's features."""
+    user_id = getattr(run_context, "user_id", None)
+    if not user_id:
+        raise FeatureValidationError("no user_id in this run: the channel must identify the user to use features")
+    return user_id
+
+
 def _attributes(attributes_json: str) -> dict:
+    if isinstance(attributes_json, str) and len(attributes_json) > MAX_ATTRIBUTES_JSON:
+        raise FeatureValidationError(f"attributes_json must be at most {MAX_ATTRIBUTES_JSON} characters")
     try:
         value = json.loads(attributes_json or "{}")
     except json.JSONDecodeError as exc:
@@ -53,7 +66,7 @@ def feature_tools(manager: FeatureManager) -> list[Tool]:
             location = ({"latitude": latitude, "longitude": longitude}
                          if latitude is not None or longitude is not None
                          else {"geometry": _geo_geometry(run_context), "source": "geo_input"})
-            feature = manager.create(feature_type, owner_id=run_context.user_id, name=name or None,
+            feature = manager.create(feature_type, owner_id=_owner(run_context), name=name or None,
                                      attributes=_attributes(attributes_json), **location)
             return {"feature": feature.summary()}
         return _guarded(run)
@@ -61,14 +74,14 @@ def feature_tools(manager: FeatureManager) -> list[Tool]:
     @tool(description=get_tool_description("feature_tools", "get_feature"))
     def get_feature(run_context, feature_id: str) -> str:
         def run():
-            feature = manager.get(feature_id, run_context.user_id)
+            feature = manager.get(feature_id, _owner(run_context))
             return {"feature": feature.summary()} if feature else {"error": f"feature {feature_id!r} not found"}
         return _guarded(run)
 
     @tool(description=get_tool_description("feature_tools", "list_features"))
     def list_features(run_context, feature_type: str = "") -> str:
         def run():
-            features = manager.list(owner_id=run_context.user_id, type=feature_type or None)
+            features = manager.list(owner_id=_owner(run_context), type=feature_type or None)
             return {"count": len(features), "features": [f.summary() for f in features]}
         return _guarded(run)
 
@@ -77,7 +90,7 @@ def feature_tools(manager: FeatureManager) -> list[Tool]:
                        use_geo_input: bool = False) -> str:
         def run():
             geometry = _geo_geometry(run_context) if use_geo_input else None
-            feature = manager.update(feature_id, owner_id=run_context.user_id, name=name or None,
+            feature = manager.update(feature_id, owner_id=_owner(run_context), name=name or None,
                                      attributes=_attributes(attributes_json), geometry=geometry)
             return {"feature": feature.summary()}
         return _guarded(run)
@@ -85,7 +98,7 @@ def feature_tools(manager: FeatureManager) -> list[Tool]:
     @tool(description=get_tool_description("feature_tools", "delete_feature"))
     def delete_feature(run_context, feature_id: str) -> str:
         def run():
-            manager.delete(feature_id, run_context.user_id)
+            manager.delete(feature_id, _owner(run_context))
             return {"deleted": feature_id}
         return _guarded(run)
 
