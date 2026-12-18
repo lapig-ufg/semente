@@ -10,3 +10,10 @@ def isolated(monkeypatch, tmp_path):
     monkeypatch.delenv("SEMENTE_PROPERTY_SOURCES", raising=False)
     monkeypatch.delenv("SEMENTE_MANIFEST", raising=False)
     monkeypatch.chdir(tmp_path)
+
+
+@pytest.fixture(autouse=True)
+def isolated_geo_files(monkeypatch):
+    from semente.features import geo_files
+
+    monkeypatch.setattr(geo_files, "_geo_files", {})
