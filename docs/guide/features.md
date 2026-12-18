@@ -44,9 +44,7 @@ from semente.features import feature_source
 
 @feature_source("my_registry")
 def my_registry(latitude: float, longitude: float):
-    # Return a GeoJSON Polygon/MultiPolygon (or Feature), a PropertyCandidate,
-    # a list of them, or None when there is no ROI at this point.
-    ...
+    return None  # TODO: look up the ROI at this point (GeoJSON Polygon/Feature, candidate, list or None)
 ```
 
 The decorator registers a [property source](property-sources.md) (a `FeatureSource` is the
@@ -70,7 +68,7 @@ registered once and serve every user. Needs the `geo` extra
 ```python
 from semente.features import register_geo_file, list_geo_files, get_geo_file, remove_geo_file
 
-register_geo_file("plots", "data/plots.gpkg")   # name: [a-z][a-z0-9_]*
+register_geo_file("plots", "examples/feature-crud/data/plots_utm22s.geojson")   # name: [a-z][a-z0-9_]*
 get_geo_file("plots").find_by_point(-16.604, -49.268)   # polygons containing the point
 list_geo_files(); remove_geo_file("plots")
 ```
@@ -80,35 +78,101 @@ per part, and the row `id` column (when unique) or the position becomes the
 candidate id; a `name`/`nome`/`label` column becomes the name. A geo file is a
 property source named after it, so it is used by `create_feature` only when its
 key is in `property_sources` (a warning is logged otherwise). `geo_files` in the
-manifest are loaded at startup and a missing or corrupted file stops the harness
+manifest are loaded at startup (even without `feature_types`; a file without a CRS must be lon/lat) and a missing or corrupted file stops the harness
 with the file path; runtime registrations are in memory only. The whole file is
 loaded in memory per process.
 
 ## Python API
 
 ```python
-from semente.features import configure, get_manager
+from semente.features import FeatureManager, InMemoryFeatureStore
+from semente.features.model import parse_feature_types
 
-manager = configure(manifest)   # or FeatureManager(types, store, manifest)
-f = manager.create("farm", owner_id="u1", attributes={"owner_name": "Ana"},
-                   latitude=-16.604, longitude=-49.268)       # or geometry={...}
+types = parse_feature_types({"farm": {"attributes": {"owner_name": {"type": "str", "required": True},
+                                                      "herd_size": {"type": "int", "default": 0}}}})
+manager = FeatureManager(types, InMemoryFeatureStore())  # sources: the enabled property sources
+f = manager.create("farm", owner_id="u1", id="farm-1", attributes={"owner_name": "Ana"},
+                   latitude=-16.604, longitude=-49.268)   # or geometry={...} instead of lat/lon
 manager.get(f.id, "u1"); manager.list(owner_id="u1", type="farm")
-manager.update(f.id, owner_id="u1", attributes={"herd_size": 10})  # merged; None removes a key
+manager.update(f.id, owner_id="u1", attributes={"herd_size": 10})  # merged into the stored attributes
 manager.delete(f.id, "u1")
 ```
 
-`owner_id=None` means no scoping (app code). Geometry is stored as GeoJSON
-Polygon/MultiPolygon in lon/lat; CRUD rejects invalid geometry, non-4326 `crs`
-members and out-of-range (projected) coordinates instead of repairing them.
-Errors: `FeatureValidationError`, `InvalidGeometryError`, `DuplicateFeatureError`,
-`FeatureNotFoundError`, `RoiNotFoundError` (all `FeatureError`).
+In app code, `configure(manifest)` builds the process-wide manager from the manifest
+(`get_manager()` returns it) with the SQL store.
 
-Storage is the `features` table of the project database (`SqlFeatureStore`;
-Postgres recommended with several processes) or `InMemoryFeatureStore` for tests.
-Duplicate ids are decided by the primary key; concurrent updates of the same
-feature from different processes are last-writer-wins. Tools never return full
-geometry to the model: only id, type, name, attributes, source, `area_ha`,
-geometry type, bbox and vertex count.
+- `id=` is optional (default: a random hex id, at most 64 characters). Reusing an id
+  raises `DuplicateFeatureError`, also under concurrent creates.
+- Give either `geometry` or **both** `latitude` and `longitude`; latitude without longitude is an error.
+  Coordinates must be numbers within -90..90 / -180..180 (`FeatureValidationError` otherwise).
+- In `update`, a `None` attribute value resets it to its default (or leaves an optional attribute
+  unset); a required attribute cannot be `None`.
+- `owner_id=None` means no scoping (app code only; the agent tools never use it).
+- Limits: `name` at most 200 characters, `str` attribute values at most 1000.
+- Whatever `id`, `name` or `properties` a hook returns stay on the candidate (`source_id`, and the
+  feature name when you pass none); they do **not** fill the feature's attributes. Pass attributes
+  explicitly.
+
+Geometry is stored as GeoJSON Polygon/MultiPolygon in lon/lat. Every geometry, including the one a
+source returns, is validated: invalid shapes, non-4326 `crs` members and out-of-range (projected)
+coordinates are rejected instead of repaired. A source that returns an invalid geometry is skipped like a
+failing one (next source, else `RoiNotFoundError`). Without the `geo` extra (shapely) only structural
+checks run: a self-intersecting bow-tie passes and its area is 0. Errors: `FeatureValidationError`,
+`InvalidGeometryError`, `DuplicateFeatureError`, `FeatureNotFoundError`, `RoiNotFoundError` (all
+`FeatureError`).
+
+Storage is the `features` table of the project database (`SqlFeatureStore`; Postgres recommended with
+several processes) or `InMemoryFeatureStore` for tests. Duplicate ids are decided by the primary key;
+concurrent updates of the same feature from different processes are last-writer-wins.
+
+## The agent tools
+
+| Tool | Arguments |
+|---|---|
+| `create_feature` | `feature_type: str`, `name: str = ""`, `attributes_json: str = "{}"`, `latitude: float = None`, `longitude: float = None` |
+| `get_feature` | `feature_id: str` |
+| `list_features` | `feature_type: str = ""` |
+| `update_feature` | `feature_id: str`, `name: str = ""`, `attributes_json: str = "{}"`, `use_geo_input: bool = False` |
+| `delete_feature` | `feature_id: str` |
+
+`attributes_json` is a JSON **string** (at most 10000 characters), not an object: some engines reject
+object-typed tool schemas. `create_feature` with latitude and longitude resolves the ROI through the sources;
+**without** coordinates it uses the geospatial file sent in the same turn (`source` is then `geo_input`);
+latitude without longitude is an error. `update_feature` with `use_geo_input=True` replaces the geometry
+with that file's polygon. Tools return compact JSON (id, type, name, attributes, source, `area_ha`,
+geometry type, bbox, vertex count; never the full geometry) or `{"error": "..."}`; they never raise.
+
+Tools scope everything to `run_context.user_id` and **fail closed**: when the channel provides no
+`user_id`, every tool returns an error instead of acting on all users' features. Make sure your channel
+identifies the user.
+
+### Testing the tools without an LLM
+
+```python
+from semente.backends.toolkit import StateContext
+from semente.features import FeatureManager, InMemoryFeatureStore, feature_source
+from semente.features.model import parse_feature_types
+from semente.features.tools import feature_tools
+
+types = parse_feature_types({"farm": {"attributes": {"owner_name": {"type": "str", "required": True}}}})
+
+
+@feature_source("demo", register=False)
+def demo(latitude, longitude):
+    d = 0.001
+    return {"type": "Polygon", "coordinates": [[[longitude, latitude], [longitude + d, latitude],
+                                                [longitude + d, latitude + d], [longitude, latitude + d],
+                                                [longitude, latitude]]]}
+
+
+manager = FeatureManager(types, InMemoryFeatureStore(), sources=lambda: [demo])
+tools = {t.name: t for t in feature_tools(manager)}
+ctx = StateContext({}, user_id="u1")
+print(tools["create_feature"].func(ctx, feature_type="farm", attributes_json='{"owner_name": "Ana"}',
+                                   latitude=-16.6, longitude=-49.2))
+print(tools["list_features"].func(ctx))
+print(tools["list_features"].func(StateContext({}, user_id=None)))  # fails closed
+```
 
 ## Try it
 

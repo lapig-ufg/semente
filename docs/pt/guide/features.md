@@ -47,9 +47,7 @@ from semente.features import feature_source
 
 @feature_source("my_registry")
 def my_registry(latitude: float, longitude: float):
-    # Devolva um Polygon/MultiPolygon GeoJSON (ou Feature), um PropertyCandidate,
-    # uma lista deles, ou None quando não há ROI neste ponto.
-    ...
+    return None  # TODO: look up the ROI at this point (GeoJSON Polygon/Feature, candidate, list or None)
 ```
 
 O decorator registra uma [fonte de propriedade](property-sources.md) (`FeatureSource`
@@ -73,7 +71,7 @@ shapefile) é registrado uma vez e atende todos os usuários. Requer o extra `ge
 ```python
 from semente.features import register_geo_file, list_geo_files, get_geo_file, remove_geo_file
 
-register_geo_file("plots", "data/plots.gpkg")   # nome: [a-z][a-z0-9_]*
+register_geo_file("plots", "examples/feature-crud/data/plots_utm22s.geojson")   # nome: [a-z][a-z0-9_]*
 get_geo_file("plots").find_by_point(-16.604, -49.268)   # polígonos que contêm o ponto
 list_geo_files(); remove_geo_file("plots")
 ```
@@ -83,7 +81,7 @@ inválidos são reparados por parte, e a coluna `id` (quando única) ou a posiç
 vira o id do candidato; uma coluna `name`/`nome`/`label` vira o nome. Um arquivo
 geoespacial é uma fonte de propriedade com o nome dele, então só é usado pelo
 `create_feature` quando a chave está em `property_sources` (senão há um aviso no
-log). Os `geo_files` do manifesto são carregados na inicialização e um arquivo
+log). Os `geo_files` do manifesto são carregados na inicialização (mesmo sem `feature_types`; um arquivo sem CRS precisa estar em lon/lat) e um arquivo
 ausente ou corrompido interrompe o harness com o caminho do arquivo; registros
 em tempo de execução ficam só em memória. O arquivo inteiro é carregado em
 memória por processo.
@@ -91,29 +89,94 @@ memória por processo.
 ## API Python
 
 ```python
-from semente.features import configure, get_manager
+from semente.features import FeatureManager, InMemoryFeatureStore
+from semente.features.model import parse_feature_types
 
-manager = configure(manifest)   # ou FeatureManager(types, store, manifest)
-f = manager.create("farm", owner_id="u1", attributes={"owner_name": "Ana"},
-                   latitude=-16.604, longitude=-49.268)       # ou geometry={...}
+types = parse_feature_types({"farm": {"attributes": {"owner_name": {"type": "str", "required": True},
+                                                      "herd_size": {"type": "int", "default": 0}}}})
+manager = FeatureManager(types, InMemoryFeatureStore())  # fontes: as fontes de propriedade habilitadas
+f = manager.create("farm", owner_id="u1", id="farm-1", attributes={"owner_name": "Ana"},
+                   latitude=-16.604, longitude=-49.268)   # ou geometry={...} no lugar de lat/lon
 manager.get(f.id, "u1"); manager.list(owner_id="u1", type="farm")
-manager.update(f.id, owner_id="u1", attributes={"herd_size": 10})  # mescla; None remove a chave
+manager.update(f.id, owner_id="u1", attributes={"herd_size": 10})  # mesclado aos atributos guardados
 manager.delete(f.id, "u1")
 ```
 
-`owner_id=None` significa sem escopo (código do app). A geometria é guardada como
-Polygon/MultiPolygon GeoJSON em lon/lat; o CRUD rejeita geometria inválida,
-membro `crs` diferente de 4326 e coordenadas fora do intervalo (projetadas) em
-vez de repará-las. Erros: `FeatureValidationError`, `InvalidGeometryError`,
-`DuplicateFeatureError`, `FeatureNotFoundError`, `RoiNotFoundError` (todos
+No código do app, `configure(manifest)` cria o gerenciador do processo a partir do manifesto
+(`get_manager()` o devolve) com o armazenamento SQL.
+
+- `id=` é opcional (padrão: um id hexadecimal aleatório, até 64 caracteres). Reutilizar um id
+  levanta `DuplicateFeatureError`, inclusive em criações concorrentes.
+- Passe `geometry` **ou** `latitude` e `longitude` juntas; latitude sem longitude é erro.
+  As coordenadas devem ser números entre -90..90 / -180..180 (senão `FeatureValidationError`).
+- No `update`, um atributo com valor `None` volta ao padrão (ou fica sem valor, se opcional e sem
+  padrão); um atributo obrigatório não pode ser `None`.
+- `owner_id=None` significa sem escopo (só no código do app; as ferramentas do agente nunca o usam).
+- Limites: `name` com até 200 caracteres e valores de atributos `str` com até 1000.
+- O `id`, o `name` e as `properties` que um hook devolve ficam no candidato (`source_id` e o nome da
+  feição, quando você não passa um); eles **não** preenchem os atributos da feição. Passe os atributos
+  explicitamente.
+
+A geometria é guardada como Polygon/MultiPolygon GeoJSON em lon/lat. Toda geometria, inclusive a que uma
+fonte devolve, é validada: formas inválidas, membros `crs` diferentes de 4326 e coordenadas fora do
+intervalo (projetadas) são rejeitados em vez de reparados. Uma fonte que devolve geometria inválida é
+ignorada como uma que falhou (próxima fonte, senão `RoiNotFoundError`). Sem o extra `geo` (shapely) só há
+checagem estrutural: um bow-tie (autointerseção) passa e a área é 0. Erros: `FeatureValidationError`,
+`InvalidGeometryError`, `DuplicateFeatureError`, `FeatureNotFoundError`, `RoiNotFoundError` (todos
 `FeatureError`).
 
-O armazenamento é a tabela `features` do banco do projeto (`SqlFeatureStore`;
-Postgres recomendado com vários processos) ou `InMemoryFeatureStore` para testes.
-Ids duplicados são decididos pela chave primária; atualizações concorrentes da
-mesma feição vindas de processos diferentes seguem "última escrita vence". As
-ferramentas nunca devolvem a geometria completa ao modelo: apenas id, tipo, nome,
-atributos, fonte, `area_ha`, tipo da geometria, bbox e número de vértices.
+O armazenamento é a tabela `features` do banco do projeto (`SqlFeatureStore`; Postgres recomendado com
+vários processos) ou `InMemoryFeatureStore` para testes. Ids duplicados são decididos pela chave primária;
+atualizações concorrentes da mesma feição vindas de processos diferentes seguem "última escrita vence".
+
+## As ferramentas do agente
+
+| Ferramenta | Argumentos |
+|---|---|
+| `create_feature` | `feature_type: str`, `name: str = ""`, `attributes_json: str = "{}"`, `latitude: float = None`, `longitude: float = None` |
+| `get_feature` | `feature_id: str` |
+| `list_features` | `feature_type: str = ""` |
+| `update_feature` | `feature_id: str`, `name: str = ""`, `attributes_json: str = "{}"`, `use_geo_input: bool = False` |
+| `delete_feature` | `feature_id: str` |
+
+`attributes_json` é uma **string** JSON (até 10000 caracteres), não um objeto: alguns engines rejeitam
+schemas de ferramenta com tipo objeto. `create_feature` com latitude e longitude resolve a ROI pelas fontes;
+**sem** coordenadas usa o arquivo geoespacial enviado no mesmo turno (`source` fica `geo_input`); latitude
+sem longitude é erro. `update_feature` com `use_geo_input=True` troca a geometria pelo polígono desse
+arquivo. As ferramentas devolvem JSON compacto (id, tipo, nome, atributos, fonte, `area_ha`, tipo da
+geometria, bbox, número de vértices; nunca a geometria completa) ou `{"error": "..."}`; nunca levantam exceção.
+
+As ferramentas restringem tudo a `run_context.user_id` e **falham fechadas**: quando o canal não informa
+`user_id`, toda ferramenta devolve erro em vez de agir sobre as feições de todos os usuários. Garanta que o
+seu canal identifique o usuário.
+
+### Testando as ferramentas sem LLM
+
+```python
+from semente.backends.toolkit import StateContext
+from semente.features import FeatureManager, InMemoryFeatureStore, feature_source
+from semente.features.model import parse_feature_types
+from semente.features.tools import feature_tools
+
+types = parse_feature_types({"farm": {"attributes": {"owner_name": {"type": "str", "required": True}}}})
+
+
+@feature_source("demo", register=False)
+def demo(latitude, longitude):
+    d = 0.001
+    return {"type": "Polygon", "coordinates": [[[longitude, latitude], [longitude + d, latitude],
+                                                [longitude + d, latitude + d], [longitude, latitude + d],
+                                                [longitude, latitude]]]}
+
+
+manager = FeatureManager(types, InMemoryFeatureStore(), sources=lambda: [demo])
+tools = {t.name: t for t in feature_tools(manager)}
+ctx = StateContext({}, user_id="u1")
+print(tools["create_feature"].func(ctx, feature_type="farm", attributes_json='{"owner_name": "Ana"}',
+                                   latitude=-16.6, longitude=-49.2))
+print(tools["list_features"].func(ctx))
+print(tools["list_features"].func(StateContext({}, user_id=None)))  # falha fechada
+```
 
 ## Experimente
 
