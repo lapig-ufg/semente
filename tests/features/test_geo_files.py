@@ -149,3 +149,20 @@ def test_load_geo_files_relative_to_manifest_and_idempotent(utm_file, tmp_path):
 def test_geojson_text_roundtrip_is_json_safe(utm_file):
     cand = register_geo_file("plots", utm_file).find_by_id("a")
     json.dumps(cand.model_dump(mode="json"))
+
+
+def test_non_numeric_query_coordinates_are_a_clear_error(utm_file):
+    source = register_geo_file("plots", utm_file)
+    for bad in (("abc", 0), (0, None), (True, 0)):
+        with pytest.raises(ValueError, match="must be numbers"):
+            source.find_by_point(*bad)
+
+
+def test_file_without_crs_and_projected_coordinates_is_rejected(tmp_path):
+    path = tmp_path / "nocrs.geojson"
+    path.write_text(json.dumps({"type": "FeatureCollection", "features": [{
+        "type": "Feature", "properties": {"id": "a"},
+        "geometry": {"type": "Polygon", "coordinates": [[[500000, 7000000], [500100, 7000000], [500100, 7000100], [500000, 7000000]]]}}]}))
+    with pytest.raises(GeoFileError, match="outside lon/lat range"):
+        register_geo_file("nocrs", path)
+    assert list_geo_files() == []

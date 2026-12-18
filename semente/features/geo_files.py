@@ -14,8 +14,9 @@ from typing import Optional
 
 from semente.features.geometry import area_ha
 from semente.features.model import _NAME_RE
+from semente.logging import log_warning
 from semente.manifest import Manifest
-from semente.property_sources import GeometryOrigin, PropertyCandidate, get_source, register_source, unregister_source
+from semente.property_sources import GeometryOrigin, enabled_keys, PropertyCandidate, get_source, register_source, unregister_source
 from semente.services.geospatial.geojson_io import (
     SUPPORTED_EXTENSIONS, GeoFileError, UnsupportedFormatError, geopandas_import_available,
 )
@@ -58,6 +59,11 @@ class GeoFileSource:
         rows = []  # (geometry, column id or None, fallback id, name, attributes)
         for li, (_, _, gdf) in enumerate(layers):
             layer = _normalize_layer(gdf)
+            min_x, min_y, max_x, max_y = layer.total_bounds
+            if not (-180 <= min_x and max_x <= 180 and -90 <= min_y and max_y <= 90):
+                raise GeoFileError(
+                    f"{self.path}: coordinates are outside lon/lat range (x {min_x:g}..{max_x:g}, y {min_y:g}..{max_y:g}); "
+                    "a file without a CRS is assumed to be EPSG:4326, so declare its real CRS (e.g. add a .prj)")
             label_col = _find_label_column(layer)
             id_col = next((c for c in layer.columns if str(c).lower() == "id"), None)
             plain = layer.drop(columns=layer.geometry.name)
@@ -99,6 +105,8 @@ class GeoFileSource:
         """
         from shapely.geometry import Point
 
+        if not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (latitude, longitude)):
+            raise ValueError(f"latitude and longitude must be numbers, got ({latitude!r}, {longitude!r}).")
         if not (-90 <= latitude <= 90 and -180 <= longitude <= 180):  # NaN fails both comparisons
             raise ValueError(f"Invalid coordinate: ({latitude}, {longitude}).")
         hits = sorted(int(i) for i in self._tree.query(Point(longitude, latitude), predicate="intersects"))
@@ -157,12 +165,19 @@ def remove_geo_file(name: str) -> None:
 def load_geo_files(manifest: Manifest) -> list[GeoFileSource]:
     """Registers the manifest's ``geo_files`` (paths relative to the manifest); fails fast on a bad file.
 
-    A name already registered for the same file is reused, so reconfiguring is idempotent.
+    A name already registered for the same file is reused, so reconfiguring is idempotent. Warns for a
+    geo file that is not listed in ``property_sources`` (it would never be used).
     """
     base = manifest.source_dir or Path.cwd()
+    enabled = enabled_keys(manifest)
     loaded = []
     for name, raw in manifest.geo_files.items():
         path = (base / raw).resolve()
         current = _geo_files.get(name)
-        loaded.append(current if current and current.path == path else register_geo_file(name, path))
+        if current and current.path == path:
+            loaded.append(current)
+            continue
+        loaded.append(register_geo_file(name, path))
+        if name not in enabled:
+            log_warning(f"features: geo file {name!r} is registered but not in property_sources; it will not be used")
     return loaded

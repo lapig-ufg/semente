@@ -101,3 +101,20 @@ def test_geo_file_in_manifest_is_described_to_the_agent(tmp_path, store):
     agent.provider = provider
     agent.run(AgentInput(text="hi", session_state={}))
     assert "plots (geo file, 1 polygons), buffer" in provider.calls[0]["system"]
+
+
+def test_geo_files_load_at_startup_even_without_feature_types(tmp_path, store):
+    """Declared geo files fail fast and register as sources whether or not feature_types is declared."""
+    (tmp_path / "semente.yaml").write_text("name: t\nengine: bare\ngeo_files:\n  plots: gone.geojson\n", encoding="utf-8")
+    with pytest.raises(FileNotFoundError, match="gone.geojson"):
+        build_agent(DomainSpec(name="t"), Manifest.load(tmp_path / "semente.yaml"))
+
+    gpd = pytest.importorskip("geopandas")
+    from shapely.geometry import Polygon
+    from semente.property_sources import enabled_sources
+
+    gpd.GeoDataFrame({"id": ["a"]}, geometry=[Polygon(SQUARE["coordinates"][0])], crs=4326).to_file(tmp_path / "p.geojson", driver="GeoJSON")
+    (tmp_path / "semente.yaml").write_text("name: t\nengine: bare\nproperty_sources: [plots]\ngeo_files:\n  plots: p.geojson\n", encoding="utf-8")
+    loaded = Manifest.load(tmp_path / "semente.yaml")
+    build_agent(DomainSpec(name="t"), loaded)
+    assert [s.key for s in enabled_sources(loaded)] == ["plots"]

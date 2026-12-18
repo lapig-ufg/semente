@@ -139,6 +139,15 @@ def _with_skills(spec: AgentSpec) -> AgentSpec:
     return replace(spec, instructions=instructions, tools=tools)
 
 
+def _load_geo_files(manifest) -> None:
+    """Register the manifest's ``geo_files`` as sources whether or not ``feature_types`` is declared;
+    a missing or corrupted file stops startup."""
+    if manifest is not None and getattr(manifest, "geo_files", None):
+        from semente.features.geo_files import load_geo_files
+
+        load_geo_files(manifest)
+
+
 def _with_features(spec: AgentSpec, manifest) -> AgentSpec:
     """Inject the feature CRUD tools and the ``<feature_types>`` description when the manifest declares
     ``feature_types``; otherwise the spec is returned untouched."""
@@ -201,6 +210,7 @@ def build_agent(domain_spec: DomainSpec, manifest: Any = None):
         model=_resolve_model_spec(manifest),
     )
     spec = _with_skills(spec)
+    _load_geo_files(manifest)
     spec = _with_features(spec, manifest)
 
     engine = getattr(manifest, "engine", None) if manifest else None
