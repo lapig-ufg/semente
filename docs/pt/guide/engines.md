@@ -74,6 +74,7 @@ instâncias de `Agent`).
 | Entrada multimodal | ✓ | ✓ (imagens/áudio) | ✓ (imagens/áudio/arquivos) |
 | Saída de mídia | ✓ | ✓ | ✓ |
 | Estado da sessão nas ferramentas | ✓ | ✓ (tool_context) | ✓ (StateContext) |
+| `Input` da execução (texto/mídia/arquivos/GeoInput) nas ferramentas | ✓ | ✓ | ✓ |
 | Conhecimento (busca na KB) | ✓ | ✓ (A-K) | planejado (A-K) |
 | Tool hooks | ✓ | ✓ (A-H) | ✓ (A-H) |
 | Skills | ✓ | ✓ (A-S) | ✓ (A-S) |

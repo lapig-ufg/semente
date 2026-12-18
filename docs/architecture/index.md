@@ -71,7 +71,10 @@ Stages in order:
 3. **Onboarding gate** — DB-backed check of persona completeness and, when
    the `terms-acceptance` feature is enabled, terms acceptance. When needed,
    the **welcoming agent** takes over the turn and runs the staged onboarding
-   flow (terms → persona, or persona only), one stage per turn.
+   flow (terms → persona, or persona only), one stage per turn. With
+   `first-contact` off the greeting and the persona meeting (name/role) are
+   skipped; the terms stage still applies. With neither `first-contact` nor
+   `terms-acceptance` enabled, the welcoming agent is never called.
 4. **Summarization** (feature `summarization`) — a rolling summary refreshed
    every 6 turns (`SUMMARY_THRESHOLD`).
 5. **Interaction assessment** (feature `interaction-assessment`) — the
@@ -164,3 +167,8 @@ the `SEMENTE_ENGINE` env var → `agno` default. See
 | `semente` CLI | `init`, `config`, `status`, `launch` | `launch streamlit` for the dev chat UI; `launch --demo` for the built-in demo agent |
 | `build_app(manifest_path)` | FastAPI ASGI app | Mounts the WhatsApp webhook when `channels` includes `whatsapp`; run with `python main.py` |
 | `get_harness(manifest_path)` | The live pipeline | What channels call; `manifest_path` resolves from the argument, `SEMENTE_MANIFEST`, then `./semente.yaml` |
+## Observability
+
+Every turn is tagged with a run id and instrumented stage by stage. See
+[Logging & Observability](/architecture/logging) for the line format, levels,
+files and environment variables.

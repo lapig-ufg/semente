@@ -12,7 +12,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
-from semente.logging import log_error, log_info
+from semente.logging import log_debug, log_error, log_info, log_warning, short
 
 PROTOCOL_VERSION = "0.3.0"
 RPC_PATH = "/a2a"
@@ -132,6 +132,7 @@ class A2A:
         try:
             body = await request.json()
         except Exception:
+            log_warning("a2a request rejected: body is not valid JSON")
             return _error(None, PARSE_ERROR, "Parse error: the body is not valid JSON.")
 
         if not isinstance(body, dict) or body.get("jsonrpc") != "2.0" or not isinstance(body.get("method"), str):
@@ -163,15 +164,23 @@ class A2A:
 
         context_id = str(message.get("contextId") or uuid4())
         identity = f"a2a:{context_id}"
+        log_debug(f"a2a message context={context_id} text={short(text)}")
         try:
             output = await run_in_threadpool(
-                self.agent.run, user_id=identity, session_id=identity, input=text
+                self.agent.run,
+                user_id=identity,
+                session_id=identity,
+                input=text,
+                channel="a2a",
             )
         except Exception as exc:  # noqa: BLE001 — surface as a JSON-RPC error
-            log_error(f"a2a: harness failed: {exc}")
+            log_error(f"a2a: harness failed: {type(exc).__name__}: {exc}", exc_info=True)
             return _error(request_id, INTERNAL_ERROR, "Internal error while running the agent.")
 
-        log_info(f"a2a: answered context {context_id}")
+        log_info(
+            f"a2a: answered context {context_id} "
+            f"content={len(getattr(output, 'content', '') or '')}c"
+        )
         return JSONResponse(
             {
                 "jsonrpc": "2.0",

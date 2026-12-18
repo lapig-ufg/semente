@@ -24,6 +24,7 @@ import functools
 import inspect
 import json
 import re
+from time import perf_counter
 from typing import Any
 
 from semente.backends.base import Agent, AgentInput, AgentSpec, AgentTurn, EngineBackend
@@ -36,13 +37,16 @@ from semente.backends.toolkit import (
     result_to_str,
     unwrap,
 )
+from semente.logging import is_enabled, log_debug, log_error, log_info, log_warning, short
+from semente.tools.types import Input
 
 
 class _ToolContextAdapter:
-    """Exposes ``session_state`` over ADK's ToolContext (which has ``.state``)."""
+    """Exposes ``session_state`` and the run ``Input`` over ADK's context."""
 
-    def __init__(self, tool_context):
+    def __init__(self, tool_context, run_input: Input | None = None):
         self._tc = tool_context
+        self.input = run_input or Input()
 
     @property
     def session_state(self):
@@ -53,28 +57,57 @@ class _ToolContextAdapter:
         return getattr(self._tc, "user_id", None)
 
 
-def _adapt_tool(tool, media_bag: dict, input_files: list | None = None):
+def _adapt_tool(
+    tool,
+    media_bag: dict,
+    input_files: list | None = None,
+    run_input: Input | None = None,
+):
     func = unwrap(tool)
     sig = inspect.signature(func)
     has_run_context = "run_context" in sig.parameters
     wants_files = "files" in sig.parameters
+    wants_run_input = "run_input" in sig.parameters
+    effective_input = run_input or Input()
     hooks = getattr(tool, "tool_hooks", None) or []
 
-    # Drop the managed ``files`` param from the visible signature (ADK builds
-    # the tool declaration from it); injected at call time from input_files.
-    visible_params = [p for p in sig.parameters.values() if p.name != "files"]
+    # Drop managed params from the visible signature (ADK builds the tool
+    # declaration from it); injected at call time.
+    visible_params = [
+        p for p in sig.parameters.values() if p.name not in ("files", "run_input")
+    ]
 
     chain = build_hook_chain(func, hooks, has_run_context)
     needs_ctx = has_run_context or bool(hooks)
+    name = getattr(func, "__name__", "tool")
 
     if not needs_ctx:
 
         @functools.wraps(func)
         def wrapper(*args, **kwargs):
-            call_args = bind_args(sig.replace(parameters=list(sig.parameters.values())), args, kwargs)
+            call_args = bind_args(sig.replace(parameters=visible_params), args, kwargs)
+            logged_args = dict(call_args)
             if wants_files:
                 call_args["files"] = list(input_files or [])
-            return result_to_str(chain(call_args, None), media_bag)
+            if wants_run_input:
+                call_args["run_input"] = effective_input
+            if is_enabled():
+                log_debug(f"tool={name} start args={short(logged_args)}")
+            started = perf_counter()
+            try:
+                output = result_to_str(chain(call_args, None), media_bag)
+            except Exception as error:
+                log_error(
+                    f"tool={name} failed after {(perf_counter() - started) * 1000:.0f}ms "
+                    f"args={short(logged_args)} error={type(error).__name__}: {error}"
+                )
+                raise
+            if is_enabled():
+                log_debug(
+                    f"tool={name} ok in {(perf_counter() - started) * 1000:.0f}ms "
+                    f"result={short(output)}"
+                )
+            return output
 
         wrapper.__signature__ = sig.replace(parameters=visible_params)
 
@@ -95,10 +128,33 @@ def _adapt_tool(tool, media_bag: dict, input_files: list | None = None):
         def wrapper(*args, **kwargs):
             call_args = bind_args(clean_sig, args, kwargs)
             tc = call_args.pop("tool_context", None)
-            ctx = _ToolContextAdapter(tc) if tc is not None else StateContext({})
+            ctx = (
+                _ToolContextAdapter(tc, effective_input)
+                if tc is not None
+                else StateContext({}, run_input=effective_input)
+            )
+            logged_args = dict(call_args)
             if wants_files:
                 call_args["files"] = list(input_files or [])
-            return result_to_str(chain(call_args, ctx), media_bag)
+            if wants_run_input:
+                call_args["run_input"] = effective_input
+            if is_enabled():
+                log_debug(f"tool={name} start args={short(logged_args)}")
+            started = perf_counter()
+            try:
+                output = result_to_str(chain(call_args, ctx), media_bag)
+            except Exception as error:
+                log_error(
+                    f"tool={name} failed after {(perf_counter() - started) * 1000:.0f}ms "
+                    f"args={short(logged_args)} error={type(error).__name__}: {error}"
+                )
+                raise
+            if is_enabled():
+                log_debug(
+                    f"tool={name} ok in {(perf_counter() - started) * 1000:.0f}ms "
+                    f"result={short(output)}"
+                )
+            return output
 
         # ADK builds the tool schema from the signature; make it the clean one.
         wrapper.__signature__ = clean_sig
@@ -138,17 +194,30 @@ class AdkAgentAdapter:
     def __init__(self, spec: AgentSpec, app_name: str):
         self.spec = spec
         self.app_name = app_name
+        self.name = spec.name
+        self.model = spec.model.model_id if spec.model else "gemini-2.5-flash"
 
-    def _resolve_tools(self, session_state: dict, media_bag: dict, input_files: list | None = None) -> list:
+    def _resolve_tools(
+        self,
+        session_state: dict,
+        media_bag: dict,
+        input_files: list | None = None,
+        run_input: Input | None = None,
+    ) -> list:
         tools_or_callable = self.spec.tools
         if callable(tools_or_callable) and not isinstance(tools_or_callable, list):
             try:
-                raw = tools_or_callable(StateContext(session_state))
+                raw = tools_or_callable(
+                    StateContext(session_state, run_input=run_input)
+                )
             except TypeError:
                 raw = tools_or_callable()
         else:
             raw = tools_or_callable or []
-        return [_adapt_tool(t, media_bag, input_files) for t in expand_tools(list(raw))]
+        return [
+            _adapt_tool(t, media_bag, input_files, run_input=run_input)
+            for t in expand_tools(list(raw))
+        ]
 
     def run(self, input: AgentInput) -> AgentTurn:
         from google.adk.agents import LlmAgent
@@ -158,13 +227,19 @@ class AdkAgentAdapter:
 
         state = input.session_state if input.session_state is not None else {}
         media_bag = new_media_bag()
+        run_input = input.run_input or Input(
+            input=input.text or "",
+            images=list(input.images or []),
+            audios=list(input.audio or []),
+            files=list(input.files or []),
+        )
 
         instruction = self.spec.instructions
         if not callable(instruction):
             instruction = lambda ctx: str(instruction)  # noqa: E731
 
         def instruction_provider(ctx):
-            text = instruction(_ToolContextAdapter(ctx))
+            text = instruction(_ToolContextAdapter(ctx, run_input))
             if self.spec.knowledge is not None:
                 from semente.knowledge import SEARCH_KNOWLEDGE_INSTRUCTIONS
 
@@ -175,13 +250,31 @@ class AdkAgentAdapter:
                 )
             return text
 
-        model = self.spec.model.model_id if self.spec.model else "gemini-2.5-flash"
+        model = self.model
 
-        tools = self._resolve_tools(state, media_bag, input_files=list(input.files or []))
+        tools = self._resolve_tools(
+            state,
+            media_bag,
+            input_files=list(input.files or []),
+            run_input=run_input,
+        )
         if self.spec.knowledge is not None:
             from semente.knowledge import build_search_tool
 
-            tools.append(_adapt_tool(build_search_tool(self.spec.knowledge), media_bag))
+            tools.append(
+                _adapt_tool(
+                    build_search_tool(self.spec.knowledge),
+                    media_bag,
+                    run_input=run_input,
+                )
+            )
+
+        log_info(
+            f"agent={self.name} start engine=adk model={model} "
+            f"input={len(input.text or '')}c tools={len(tools)} "
+            f"media=img:{len(input.images or [])},aud:{len(input.audio or [])},"
+            f"file:{len(input.files or [])}"
+        )
 
         agent = LlmAgent(
             model=model,
@@ -214,13 +307,24 @@ class AdkAgentAdapter:
         content = types.Content(role="user", parts=parts or [types.Part(text="")])
 
         final_text = ""
-        for event in runner.run(
-            user_id=input.user_id or "default",
-            session_id=session.id,
-            new_message=content,
-        ):
-            if event.is_final_response() and event.content and event.content.parts:
-                final_text = "".join(p.text for p in event.content.parts if p.text)
+        events = 0
+        started = perf_counter()
+        try:
+            for event in runner.run(
+                user_id=input.user_id or "default",
+                session_id=session.id,
+                new_message=content,
+            ):
+                events += 1
+                if event.is_final_response() and event.content and event.content.parts:
+                    final_text = "".join(p.text for p in event.content.parts if p.text)
+        except Exception:
+            log_error(
+                f"agent={self.name} failed after "
+                f"{(perf_counter() - started) * 1000:.0f}ms model={model}",
+                exc_info=True,
+            )
+            raise
 
         # Sync ADK's (possibly tool-mutated) state back into Semente's dict.
         try:
@@ -235,7 +339,10 @@ class AdkAgentAdapter:
                 state.clear()
                 state.update({k: v for k, v in updated.state.items() if not k.startswith(("temp:",))})
         except Exception:
-            pass
+            log_warning(
+                f"agent={self.name} adk state sync failed; keeping pre-run state",
+                exc_info=True,
+            )
 
         structured = None
         if self.spec.output_schema and final_text:
@@ -243,6 +350,13 @@ class AdkAgentAdapter:
                 structured = json.loads(final_text)
             except json.JSONDecodeError:
                 structured = None
+
+        log_info(
+            f"agent={self.name} done in {(perf_counter() - started) * 1000:.0f}ms "
+            f"events={events} content={len(final_text)}c "
+            f"structured={'yes' if structured is not None else 'no'} "
+            f"media=img:{len(media_bag['images'])},aud:{len(media_bag['audios'])}"
+        )
 
         return AgentTurn(
             content=final_text,

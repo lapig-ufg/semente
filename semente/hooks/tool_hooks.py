@@ -30,6 +30,7 @@ def validate_state_hook(required_key: str = "required_state") -> Callable:
             return function_call(**arguments)
         return _hook_texts["missing_required_state"].strip()
 
+    hook.hook_name = f"validate_state({required_key})"
     return hook
 
 
@@ -68,3 +69,6 @@ def validate_rate_limit_hook(run_context: Context, function_call: Callable, argu
         return _hook_texts["media_integration_error"].strip().format(
             function_name=function_call.__name__, error=str(e)
         )
+
+
+validate_rate_limit_hook.hook_name = "validate_rate_limit"

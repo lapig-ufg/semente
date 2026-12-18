@@ -20,7 +20,7 @@ from semente.backends.bare.media import to_wire_parts
 from semente.backends.bare.providers import GeminiProvider, Provider
 from semente.backends.bare.providers.base import GenerateResult, ToolCall
 from semente.tools import tool
-from semente.tools.types import Audio, File, Image, ToolResult
+from semente.tools.types import Audio, File, GeoInput, Image, Input, ToolResult
 
 
 class _RecordingProvider(Provider):
@@ -190,6 +190,37 @@ def test_run_files_go_to_model_and_into_tools():
     assert first["media"] == [
         {"kind": "file", "mime_type": "application/geo+json", "data": b"{}"}
     ]
+
+
+def test_run_injects_run_input_into_tools_and_context():
+    received = []
+
+    @tool(description="import a geospatial input")
+    def import_geo(run_context, run_input: Input) -> ToolResult:
+        received.append((run_input, run_context.input))
+        return ToolResult(content="imported")
+
+    geo = GeoInput(id="shape", geojson={"type": "Polygon", "coordinates": []})
+    bundle = Input(
+        input="import my shape",
+        images=[Image(content=b"PNG", mime_type="image/png")],
+        audios=[Audio(content=b"WAV", mime_type="audio/wav")],
+        geo=geo,
+    )
+
+    provider = _RecordingProvider([
+        GenerateResult(tool_calls=[ToolCall(id="c1", name="import_geo", args={})], turn="model-turn"),
+        GenerateResult(text="done"),
+    ])
+    agent = MyAgent(instructions="s", provider=provider, tools=[import_geo])
+
+    turn = agent.run(
+        AgentInput(text="import my shape", session_state={}, run_input=bundle)
+    )
+
+    assert turn.content == "done"
+    assert received == [(bundle, bundle)]
+    assert received[0][0].geo is geo
 
 
 def test_run_without_media_is_plain_text():

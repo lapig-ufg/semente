@@ -16,7 +16,7 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
-from semente.logging import log_error, log_info, log_warning
+from semente.logging import log_debug, log_error, log_info, log_warning, short
 
 from semente.interfaces.whatsapp.security import validate_webhook_signature
 from semente.interfaces.whatsapp.helpers import (
@@ -229,6 +229,10 @@ def attach_routes(
         # Splits identity: user_id (possibly encrypted) for DB storage, phone_number (raw) for API sends
         user_id = _encrypt_phone(phone_number, encryption_key) if enable_encryption and encryption_key else phone_number
         timestamp: str = message.get("timestamp")
+        log_debug(
+            f"whatsapp message id={message.get('id')} type={message.get('type')} "
+            f"user={user_id[:12]} ts={timestamp}"
+        )
         # Assigned inside the try, but read by the finally: any failure before
         # the lock is taken (typing indicator, extraction, unsupported type)
         # must not turn into UnboundLocalError and escape the background task.
@@ -247,7 +251,7 @@ def attach_routes(
             
             valkey_execution_lock = _get_valkey_client().lock(f"debounce_lock:{user_id}", timeout=60, blocking=True, blocking_timeout=5)
             if not valkey_execution_lock.acquire():
-                log_info("Dropping message! Execution already in cursor...")
+                log_info(f"whatsapp drop user={user_id[:12]} execution already in cursor")
                 await send_whatsapp_message_async(phone_number, _EXECUTION_MESSAGE, config) 
                 return
                 
@@ -268,6 +272,10 @@ def attach_routes(
                 try:
                     new_session_id = f"wa:{entity_id}:{user_id}:{uuid4().hex[:8]}"
                     session_config.store.save(user_id, new_session_id, session_state={}, runs=[])
+                    log_info(
+                        f"whatsapp session reset user={user_id[:12]} "
+                        f"session={new_session_id[-8:]}"
+                    )
                     await send_whatsapp_message_async(phone_number, _SESSION_RESET_MESSAGE, config)
                 except Exception as e:
                     log_warning(f"Failed to persist /new session: {e}")
@@ -278,7 +286,7 @@ def attach_routes(
             
             valkey_execution_lock.release()
 
-            log_info(f"\033[32mProcessing message from {user_id[:12]}: {parsed.text}\033[0m")
+            log_info(f"whatsapp message from {user_id[:12]} text={short(parsed.text)}")
 
             # Resolve session: check DB for latest, fall back to deterministic ID
             default_session_id = f"wa:{entity_id}:{user_id}"
@@ -293,6 +301,11 @@ def attach_routes(
 
             # Download media from Meta servers and wrap as Agno media objects
             media_kwargs, skipped_media = await download_event_media_async(parsed, config)
+            log_debug(
+                f"whatsapp media downloaded types={','.join(media_kwargs) or 'none'} "
+                f"counts={ {k: len(v) for k, v in media_kwargs.items()} } "
+                f"skipped={len(skipped_media)}"
+            )
 
             msg_data = {
                 "parsed": asdict(parsed),
@@ -331,6 +344,7 @@ def attach_routes(
             _get_valkey_client().delete(f"debounce_msgs:{user_id}")
 
             all_msgs = sorted([pickle.loads(bytes.fromhex(m)) for m in raw_msgs], key=lambda x: int(x["timestamp"]))
+            log_debug(f"whatsapp debounce merged messages={len(all_msgs)} user={user_id[:12]}")
 
             final_text = ""
             run_kwargs = {"user_id": user_id,"session_id": session_id}
@@ -359,11 +373,20 @@ def attach_routes(
                     pass
 
             typing_task = asyncio.create_task(_keep_typing())
+            run_kwargs["channel"] = "whatsapp"
+            log_debug(
+                f"whatsapp run start user={user_id[:12]} session={session_id[:12]} "
+                f"messages={len(all_msgs)} text={len(final_text)}c "
+                f"media={ {k: len(v) for k, v in media_kwargs.items()} }"
+            )
             try:
-                log_warning(f"Running agent! Kwargs:\n{run_kwargs}")
                 response = await asyncio.to_thread(entity.run, input=final_text, **run_kwargs)
             finally:
                 typing_task.cancel()
+            log_debug(
+                f"whatsapp run done content={len(response.content or '')}c "
+                f"images={len(response.images or [])} audio={len(response.audio or [])}"
+            )
 
             # Engines may echo run-input media back in the response; only send
             # media the agent actually generated (TTS, agent images, ...)
@@ -375,6 +398,7 @@ def attach_routes(
             ):
                 items = filter_generated_media(response, run_kwargs).get(attr)
                 if items:
+                    log_debug(f"whatsapp sending media type={media_type} count={len(items)}")
                     await upload_and_send_media_async(items, media_type, phone_number, config)
 
             if response.content:

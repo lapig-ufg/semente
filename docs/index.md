@@ -49,9 +49,9 @@ User (WhatsApp / Streamlit)
         │
         ▼
    Harness (single-object pipeline)
-    ├── Input pre-processing (media → text, geo → GeoJSON)
+    ├── Input pre-processing (media → text, geo → GeoInput)
     ├── Guardrail chain (pluggable: redact or block)
-    ├── Onboarding gate (persona; optional terms gate)
+    ├── Onboarding gate (optional terms and first-contact persona meeting)
     ├── Summarization, feedback loop, then your agent
     ├── Remediation (apology instead of a frustrated answer)
     └── Output finalization (TTS)

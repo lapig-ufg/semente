@@ -116,7 +116,8 @@ class EventBus:
 
                 log_warning(
                     f"event handler {getattr(handler, '__name__', handler)!r} "
-                    f"failed on {event.value}: {e}"
+                    f"failed on {event.value}: {e}",
+                    exc_info=True,
                 )
 
     def subscriber_count(self, event: AgentEvents) -> int:

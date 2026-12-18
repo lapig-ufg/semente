@@ -75,7 +75,10 @@ Etapas, em ordem:
    quando a feature `terms-acceptance` está habilitada, do aceite dos termos.
    Quando necessário, o **agente de boas-vindas** assume o turno e executa o
    fluxo de onboarding em etapas (termos → persona, ou só persona), uma etapa por
-   turno.
+   turno. Com `first-contact` desligada, a saudação e a conversa de persona
+   (nome/função) são puladas; a etapa de termos continua valendo. Com nem
+   `first-contact` nem `terms-acceptance` habilitadas, o agente de boas-vindas
+   nunca é chamado.
 4. **Sumarização** (feature `summarization`) — um resumo contínuo atualizado a
    cada 6 turnos (`SUMMARY_THRESHOLD`).
 5. **Avaliação da interação** (feature `interaction-assessment`) — o ciclo por
@@ -169,3 +172,9 @@ a variável de ambiente `SEMENTE_ENGINE` → padrão `agno`. Veja
 | CLI `semente` | `init`, `config`, `status`, `launch` | `launch streamlit` para a interface de chat de desenvolvimento; `launch --demo` para o agente de demonstração embutido |
 | `build_app(manifest_path)` | App ASGI FastAPI | Monta o webhook do WhatsApp quando `channels` inclui `whatsapp`; execute com `python main.py` |
 | `get_harness(manifest_path)` | O pipeline ativo | O que os canais chamam; o `manifest_path` é resolvido a partir do argumento, de `SEMENTE_MANIFEST` e depois de `./semente.yaml` |
+
+## Observabilidade
+
+Cada turno é marcado com um id de execução e instrumentado etapa por etapa.
+Veja [Logging e Observabilidade](/pt/architecture/logging) para o formato das
+linhas, níveis, arquivos e variáveis de ambiente.

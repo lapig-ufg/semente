@@ -13,7 +13,7 @@ from semente.backends.toolkit import (
     tool_schema,
 )
 from semente.skills import load_skills
-from semente.tools import Calculator, File, Tool, ToolResult, tool
+from semente.tools import Calculator, File, GeoInput, Input, Tool, ToolResult, tool
 
 
 @tool(description="Add two numbers", tool_hooks=[])
@@ -101,6 +101,50 @@ def test_files_param_excluded_from_schema():
     assert "files" not in s["parameters"]["required"]
 
 
+def test_run_input_param_excluded_from_schema():
+    @tool(description="Register from geo input")
+    def register_geo(run_input=None) -> ToolResult:
+        return ToolResult(content="registered")
+
+    s = tool_schema(register_geo)
+    assert "run_input" not in s["parameters"]["properties"]
+    assert "run_input" not in s["parameters"]["required"]
+
+
+def test_run_tool_injects_run_input():
+    received = []
+
+    @tool(description="Register from geo input")
+    def register_geo(run_input: Input) -> ToolResult:
+        received.append(run_input)
+        return ToolResult(content="registered")
+
+    geo = GeoInput(id="shape", geojson={"type": "FeatureCollection", "features": []})
+    run_input = Input(input="registrar", geo=geo)
+    ctx = StateContext({}, run_input=run_input)
+
+    out = run_tool(register_geo, {}, ctx, new_media_bag())
+
+    assert out == "registered"
+    assert received == [run_input]
+    assert ctx.input.geo is geo
+
+
+def test_run_tool_exposes_input_on_context():
+    seen = []
+
+    @tool(description="Read the run input")
+    def read_input(run_context) -> ToolResult:
+        seen.append(run_context.input)
+        return ToolResult(content="ok")
+
+    run_input = Input(input="hello")
+    out = run_tool(read_input, {}, StateContext({}, run_input=run_input), new_media_bag())
+
+    assert out == "ok"
+    assert seen == [run_input]
+
+
 def test_run_tool_injects_input_files():
     """The run's input files are injected into tools declaring ``files``."""
 
@@ -147,6 +191,32 @@ def test_agno_injects_run_files_into_tool_entrypoint():
     assert "files" not in (f.parameters or {}).get("properties", {}), (
         "files must not be exposed to the model"
     )
+
+
+def test_agno_entrypoint_injects_run_input_and_context_input():
+    from types import SimpleNamespace
+
+    from semente.backends.agno import _RUN_INPUT_KEY, _to_agno_function
+
+    received = {}
+
+    @tool(description="Register from geo input")
+    def register_geo(run_context, run_input: Input) -> ToolResult:
+        received["context_input"] = run_context.input
+        received["run_input"] = run_input
+        return ToolResult(content="ok")
+
+    run_input = Input(input="registrar", geo=GeoInput(id="shape", geojson={"type": "Polygon", "coordinates": []}))
+    context = SimpleNamespace(
+        session_state={_RUN_INPUT_KEY: run_input}, user_id="u", messages=None
+    )
+    f = _to_agno_function(register_geo)
+
+    result = f.entrypoint(run_context=context, files=None)
+
+    assert result.content == "ok"
+    assert received["run_input"] is run_input
+    assert received["context_input"] is run_input
 
 
 def test_agno_media_conversion_drops_rejected_mime():

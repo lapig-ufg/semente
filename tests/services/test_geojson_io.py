@@ -69,8 +69,21 @@ _KML = """<?xml version="1.0" encoding="UTF-8"?>
 </Document></kml>"""
 
 
-def test_supported_extensions_match_old_intake():
-    assert SUPPORTED_EXTENSIONS == {".zip", ".rar", ".kmz", ".kml", ".geojson", ".json"}
+def test_supported_extensions_include_gpkg_and_shapefile_components():
+    assert SUPPORTED_EXTENSIONS == {
+        ".zip",
+        ".rar",
+        ".kmz",
+        ".kml",
+        ".geojson",
+        ".json",
+        ".gpkg",
+        ".shp",
+        ".shx",
+        ".dbf",
+        ".prj",
+        ".cpg",
+    }
 
 
 def test_geojson_passthrough_single_polygon():
@@ -223,6 +236,83 @@ def test_polygon_with_hole_keeps_its_interior_ring():
     # One polygon with an exterior ring and one interior (hole) ring.
     assert geometry["type"] == "Polygon"
     assert len(geometry["coordinates"]) == 2
+
+
+def test_shp_outside_archive_raises_clear_error():
+    with pytest.raises(GeoFileError) as error:
+        convert_geo_file_to_geojson(b"not a shapefile", "layer.shp")
+
+    message = str(error.value)
+    assert ".zip" in message or ".rar" in message
+
+
+def _write_gpkg(path: str, layers: dict) -> None:
+    for layer_name, polygons in layers.items():
+        gdf = gpd.GeoDataFrame(
+            {"name": [f"p{i}" for i in range(len(polygons))]},
+            geometry=polygons,
+            crs="EPSG:4326",
+        )
+        gdf.to_file(path, layer=layer_name, driver="GPKG")
+
+
+def test_multilayer_gpkg_becomes_geometry_collection_of_multipolygons(tmp_path):
+    path = tmp_path / "data.gpkg"
+    _write_gpkg(
+        str(path),
+        {
+            "layer_a": [
+                Polygon([(0, 0), (0, 1), (1, 1), (1, 0)]),
+                Polygon([(2, 2), (2, 3), (3, 3), (3, 2)]),
+            ],
+            "layer_b": [Polygon([(10, 10), (10, 11), (11, 11), (11, 10)])],
+        },
+    )
+
+    parsed = json.loads(convert_geo_file_to_geojson(path.read_bytes(), "data.gpkg"))
+
+    geometry = parsed["features"][0]["geometry"]
+    assert geometry["type"] == "GeometryCollection"
+    assert len(geometry["geometries"]) == 2
+    assert all(item["type"] == "MultiPolygon" for item in geometry["geometries"])
+
+
+def test_multilayer_single_polygon_layer_is_wrapped_as_multipolygon(tmp_path):
+    path = tmp_path / "data.gpkg"
+    _write_gpkg(
+        str(path),
+        {
+            "layer_a": [Polygon([(0, 0), (0, 1), (1, 1), (1, 0)])],
+            "layer_b": [Polygon([(10, 10), (10, 11), (11, 11), (11, 10)])],
+        },
+    )
+
+    parsed = json.loads(convert_geo_file_to_geojson(path.read_bytes(), "data.gpkg"))
+
+    geometries = parsed["features"][0]["geometry"]["geometries"]
+    assert [item["type"] for item in geometries] == ["MultiPolygon", "MultiPolygon"]
+    assert all(len(item["coordinates"]) == 1 for item in geometries)
+
+
+def test_multilayer_preserves_layer_names_and_polygon_counts(tmp_path):
+    path = tmp_path / "data.gpkg"
+    _write_gpkg(
+        str(path),
+        {
+            "layer_a": [
+                Polygon([(0, 0), (0, 1), (1, 1), (1, 0)]),
+                Polygon([(2, 2), (2, 3), (3, 3), (3, 2)]),
+            ],
+            "layer_b": [Polygon([(10, 10), (10, 11), (11, 11), (11, 10)])],
+        },
+    )
+
+    parsed = json.loads(convert_geo_file_to_geojson(path.read_bytes(), "data.gpkg"))
+
+    properties = parsed["features"][0]["properties"]
+    assert properties["layer_names"] == ["layer_a", "layer_b"]
+    assert properties["polygon_counts"] == [2, 1]
+    assert len(properties["polygon_labels"]) == 2
 
 
 def test_resolve_geo_filename_passes_supported_through():
