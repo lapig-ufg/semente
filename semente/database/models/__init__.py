@@ -7,6 +7,7 @@ of which submodule defines it.
 from semente.database.models.user import UserTermsAcceptance, UserProfile
 from semente.database.models.feedback import NegativeFeedback, PositiveFeedback, AnalysisFeedback
 from semente.database.models.workflow import SessionRecord
+from semente.database.models.feature import FeatureRecord
 
 __all__ = [
     "UserTermsAcceptance",
@@ -15,4 +16,5 @@ __all__ = [
     "PositiveFeedback",
     "AnalysisFeedback",
     "SessionRecord",
+    "FeatureRecord",
 ]
