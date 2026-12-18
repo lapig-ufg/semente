@@ -11,7 +11,7 @@ manifest and write **one function**: given a coordinate, return the ROI.
 ## 1. Declare feature types
 
 ```yaml
-property_sources: [plots, osm_landuse, buffer]   # where ROIs come from, in priority order
+property_sources: [plots, osm_landuse, buffer]   # ROI sources in priority order (osm_landuse is the hook of examples/feature-crud)
 geo_files:
   plots: data/plots_utm22s.geojson               # path relative to semente.yaml
 feature_types:
@@ -50,7 +50,9 @@ def my_registry(latitude: float, longitude: float):
 The decorator registers a [property source](property-sources.md) (a `FeatureSource` is the
 same thing), validates coordinates and the returned geometry, builds the
 candidate (id, name and attributes from a Feature's `id`/`properties`) and maps
-failures to `PropertySourceError`. Enable it by listing its key in
+failures to `PropertySourceError`. The key must match `[a-z][a-z0-9_]*`; registering a key again
+replaces the previous source, including the built-in `buffer`. The hook must be a plain function (async
+hooks are not supported) and the decorator needs its parentheses: `@feature_source("key")`. Enable it by listing its key in
 `property_sources`. Use `PropertySourceError("timeout" | "unavailable", ...)` for
 network trouble; the manager then tries the next source. Full example:
 `examples/feature-crud/domain/sources.py` (OpenStreetMap via Overpass).
@@ -75,7 +77,8 @@ list_geo_files(); remove_geo_file("plots")
 
 Files are reprojected to EPSG:4326 (any input CRS), invalid polygons are repaired
 per part, and the row `id` column (when unique) or the position becomes the
-candidate id; a `name`/`nome`/`label` column becomes the name. A geo file is a
+candidate id; a `name`/`nome`/`label` column becomes the name. `search_radius_m` is validated (finite, > 0)
+but otherwise ignored: only polygons that contain or touch the point match. A geo file is a
 property source named after it, so it is used by `create_feature` only when its
 key is in `property_sources` (a warning is logged otherwise). `geo_files` in the
 manifest are loaded at startup (even without `feature_types`; a file without a CRS must be lon/lat) and a missing or corrupted file stops the harness
@@ -108,6 +111,8 @@ In app code, `configure(manifest)` builds the process-wide manager from the mani
 - In `update`, a `None` attribute value resets it to its default (or leaves an optional attribute
   unset); a required attribute cannot be `None`.
 - `owner_id=None` means no scoping (app code only; the agent tools never use it).
+- `update` takes `geometry=` but not latitude/longitude. `update(name="")` sets the name to an empty
+  string, whereas the `update_feature` tool treats `name=""` as "leave unchanged".
 - Limits: `name` at most 200 characters, `str` attribute values at most 1000.
 - Whatever `id`, `name` or `properties` a hook returns stay on the candidate (`source_id`, and the
   feature name when you pass none); they do **not** fill the feature's attributes. Pass attributes
@@ -115,8 +120,9 @@ In app code, `configure(manifest)` builds the process-wide manager from the mani
 
 Geometry is stored as GeoJSON Polygon/MultiPolygon in lon/lat. Every geometry, including the one a
 source returns, is validated: invalid shapes, non-4326 `crs` members and out-of-range (projected)
-coordinates are rejected instead of repaired. A source that returns an invalid geometry is skipped like a
-failing one (next source, else `RoiNotFoundError`). Without the `geo` extra (shapely) only structural
+coordinates are rejected instead of repaired. A source that returns an invalid geometry counts as having
+no result (a warning is logged and the next source is tried); a source that raises `PropertySourceError`
+is also skipped, but if no source finds a polygon that error is re-raised instead of `RoiNotFoundError`. Without the `geo` extra (shapely) only structural
 checks run: a self-intersecting bow-tie passes and its area is 0. Errors: `FeatureValidationError`,
 `InvalidGeometryError`, `DuplicateFeatureError`, `FeatureNotFoundError`, `RoiNotFoundError` (all
 `FeatureError`).
@@ -172,7 +178,19 @@ print(tools["create_feature"].func(ctx, feature_type="farm", attributes_json='{"
                                    latitude=-16.6, longitude=-49.2))
 print(tools["list_features"].func(ctx))
 print(tools["list_features"].func(StateContext({}, user_id=None)))  # fails closed
+
+# Simulate the geospatial file sent in the turn: no latitude/longitude, so the file's polygon is used
+from semente.tools.types import GeoInput, Input
+
+square = {"type": "Polygon", "coordinates": [[[-49.2, -16.6], [-49.19, -16.6], [-49.19, -16.59],
+                                              [-49.2, -16.59], [-49.2, -16.6]]]}
+geo = GeoInput(id="plot", geojson={"type": "Feature", "properties": {}, "geometry": square})
+ctx_geo = StateContext({}, user_id="u1", run_input=Input(geo=geo))  # what the harness sets for a turn with a file
+print(tools["create_feature"].func(ctx_geo, feature_type="farm", attributes_json='{"owner_name": "Bia"}'))
 ```
+
+Polygons crossing the antimeridian (longitude 180) are not supported: coordinates are not split there, so
+validation and areas are only reliable on one side of it (the same limit as the `buffer` source).
 
 ## Try it
 

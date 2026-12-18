@@ -8,7 +8,13 @@ engine-free, country-agnostic and imports without the `geo` extra.
 ## Contract
 
 ```python
-class PropertySource(Protocol):          # runtime_checkable
+from typing import Protocol, runtime_checkable
+
+from semente.property_sources import PropertyCandidate
+
+
+@runtime_checkable
+class PropertySource(Protocol):
     key: str
     def find_by_point(self, latitude, longitude, search_radius_m=2000) -> list[PropertyCandidate]: ...
     def find_by_id(self, identifier) -> PropertyCandidate | None: ...

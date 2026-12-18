@@ -12,7 +12,7 @@ coordenada, devolver a ROI.
 ## 1. Declare os tipos de feição
 
 ```yaml
-property_sources: [plots, osm_landuse, buffer]   # de onde vêm as ROIs, por prioridade
+property_sources: [plots, osm_landuse, buffer]   # fontes de ROI por prioridade (osm_landuse é o hook de examples/feature-crud)
 geo_files:
   plots: data/plots_utm22s.geojson               # caminho relativo ao semente.yaml
 feature_types:
@@ -53,7 +53,9 @@ def my_registry(latitude: float, longitude: float):
 O decorator registra uma [fonte de propriedade](property-sources.md) (`FeatureSource`
 é o mesmo que ela), valida as coordenadas e a geometria devolvida, monta o
 candidato (id, nome e atributos a partir de `id`/`properties` da Feature) e
-converte falhas em `PropertySourceError`. Habilite-a listando a chave em
+converte falhas em `PropertySourceError`. A chave deve casar com `[a-z][a-z0-9_]*`; registrar uma chave de novo
+substitui a fonte anterior, inclusive a `buffer` embutida. O hook deve ser uma função comum (hooks async
+não são suportados) e o decorator precisa dos parênteses: `@feature_source("key")`. Habilite-a listando a chave em
 `property_sources`. Use `PropertySourceError("timeout" | "unavailable", ...)` para
 problemas de rede; o gerenciador então tenta a próxima fonte. Exemplo completo:
 `examples/feature-crud/domain/sources.py` (OpenStreetMap via Overpass).
@@ -78,7 +80,8 @@ list_geo_files(); remove_geo_file("plots")
 
 Os arquivos são reprojetados para EPSG:4326 (qualquer CRS de entrada), polígonos
 inválidos são reparados por parte, e a coluna `id` (quando única) ou a posição
-vira o id do candidato; uma coluna `name`/`nome`/`label` vira o nome. Um arquivo
+vira o id do candidato; uma coluna `name`/`nome`/`label` vira o nome. O `search_radius_m` é validado (finito, > 0) mas
+ignorado: só casam polígonos que contêm ou tocam o ponto. Um arquivo
 geoespacial é uma fonte de propriedade com o nome dele, então só é usado pelo
 `create_feature` quando a chave está em `property_sources` (senão há um aviso no
 log). Os `geo_files` do manifesto são carregados na inicialização (mesmo sem `feature_types`; um arquivo sem CRS precisa estar em lon/lat) e um arquivo
@@ -112,6 +115,8 @@ No código do app, `configure(manifest)` cria o gerenciador do processo a partir
 - No `update`, um atributo com valor `None` volta ao padrão (ou fica sem valor, se opcional e sem
   padrão); um atributo obrigatório não pode ser `None`.
 - `owner_id=None` significa sem escopo (só no código do app; as ferramentas do agente nunca o usam).
+- O `update` aceita `geometry=`, mas não latitude/longitude. `update(name="")` define o nome como string
+  vazia, enquanto a ferramenta `update_feature` trata `name=""` como "manter o atual".
 - Limites: `name` com até 200 caracteres e valores de atributos `str` com até 1000.
 - O `id`, o `name` e as `properties` que um hook devolve ficam no candidato (`source_id` e o nome da
   feição, quando você não passa um); eles **não** preenchem os atributos da feição. Passe os atributos
@@ -119,8 +124,10 @@ No código do app, `configure(manifest)` cria o gerenciador do processo a partir
 
 A geometria é guardada como Polygon/MultiPolygon GeoJSON em lon/lat. Toda geometria, inclusive a que uma
 fonte devolve, é validada: formas inválidas, membros `crs` diferentes de 4326 e coordenadas fora do
-intervalo (projetadas) são rejeitados em vez de reparados. Uma fonte que devolve geometria inválida é
-ignorada como uma que falhou (próxima fonte, senão `RoiNotFoundError`). Sem o extra `geo` (shapely) só há
+intervalo (projetadas) são rejeitados em vez de reparados. Uma fonte que devolve geometria inválida conta
+como sem resultado (um aviso é registrado e a próxima fonte é tentada); uma fonte que levanta
+`PropertySourceError` também é ignorada, mas se nenhuma fonte achar um polígono esse erro é relançado no lugar
+de `RoiNotFoundError`. Sem o extra `geo` (shapely) só há
 checagem estrutural: um bow-tie (autointerseção) passa e a área é 0. Erros: `FeatureValidationError`,
 `InvalidGeometryError`, `DuplicateFeatureError`, `FeatureNotFoundError`, `RoiNotFoundError` (todos
 `FeatureError`).
@@ -176,7 +183,19 @@ print(tools["create_feature"].func(ctx, feature_type="farm", attributes_json='{"
                                    latitude=-16.6, longitude=-49.2))
 print(tools["list_features"].func(ctx))
 print(tools["list_features"].func(StateContext({}, user_id=None)))  # falha fechada
+
+# Simula o arquivo geoespacial enviado no turno: sem latitude/longitude, usa-se o polígono do arquivo
+from semente.tools.types import GeoInput, Input
+
+square = {"type": "Polygon", "coordinates": [[[-49.2, -16.6], [-49.19, -16.6], [-49.19, -16.59],
+                                              [-49.2, -16.59], [-49.2, -16.6]]]}
+geo = GeoInput(id="plot", geojson={"type": "Feature", "properties": {}, "geometry": square})
+ctx_geo = StateContext({}, user_id="u1", run_input=Input(geo=geo))  # o que o harness define em um turno com arquivo
+print(tools["create_feature"].func(ctx_geo, feature_type="farm", attributes_json='{"owner_name": "Bia"}'))
 ```
+
+Polígonos que cruzam o antimeridiano (longitude 180) não são suportados: as coordenadas não são divididas
+ali, então a validação e as áreas só são confiáveis de um lado dele (o mesmo limite da fonte `buffer`).
 
 ## Experimente
 
