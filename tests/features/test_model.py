@@ -79,6 +79,7 @@ def test_all_problems_reported_at_once(farm):
     ({"farm": {"attributes": {"a": {"type": "str", "choices": ["x"], "default": "y"}}}}, "choices"),
     ({"farm": {"attributes": {"a": {"type": "int", "choices": ["x"]}}}}, "choices"),
     ({"farm": {"attributes": {"a": {"type": "int", "colour": 1}}}}, "feature_types.farm"),
+    ({"farm": {"attributes": {"a": {"type": "str", "choices": []}}}}, "choices cannot be empty"),
     ({"farm": "text"}, "feature_types.farm"),
     (["farm"], "feature_types must be a mapping"),
 ])

@@ -10,6 +10,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 _PY_TYPES = {"str": str, "int": int, "float": float, "bool": bool}
 _NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+MAX_NAME_LENGTH = 200  # feature name
+MAX_STR_ATTRIBUTE_LENGTH = 1000  # value of a str attribute
 
 
 class FeatureError(Exception):
@@ -55,6 +57,8 @@ class AttributeSpec(BaseModel):
 
     @model_validator(mode="after")
     def _check_config(self) -> "AttributeSpec":
+        if self.choices is not None and not self.choices:
+            raise ValueError("choices cannot be empty")
         if self.required and self.default is not None:
             raise ValueError("an attribute cannot be required and have a default")
         for label, values in (("default", [self.default] if self.default is not None else []),
@@ -78,6 +82,8 @@ class AttributeSpec(BaseModel):
             return f"{name} must be a finite float, got {value!r}"
         if not ok:
             return f"{name} must be {self.type}, got {type(value).__name__} {value!r}"
+        if self.type == "str" and len(value) > MAX_STR_ATTRIBUTE_LENGTH:
+            return f"{name} must be at most {MAX_STR_ATTRIBUTE_LENGTH} characters, got {len(value)}"
         if self.choices and not _skip_choices and value not in self.choices:
             return f"{name} must be one of {'|'.join(map(str, self.choices))}, got {value!r}"
         return None

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import threading
 import uuid
 from datetime import datetime, timezone
@@ -10,7 +11,8 @@ from typing import Callable, Optional
 from semente.features.geo_files import list_geo_files, load_geo_files
 from semente.features.geometry import area_ha, validate_geometry
 from semente.features.model import (
-    Feature, FeatureType, FeatureNotFoundError, FeatureValidationError, RoiNotFoundError, parse_feature_types,
+    MAX_NAME_LENGTH, Feature, FeatureType, FeatureNotFoundError, FeatureValidationError, InvalidGeometryError,
+    RoiNotFoundError, parse_feature_types,
 )
 from semente.features.store import FeatureStore
 from semente.logging import log_info, log_warning
@@ -24,6 +26,18 @@ Features are the user's regions of interest (ROIs), stored by the harness. Manag
 create_feature, get_feature, list_features, update_feature and delete_feature; never invent ids.
 create_feature finds the boundary from latitude/longitude through the sources below, or uses the
 geospatial file sent in this turn. Pass attributes as a JSON object string."""
+
+
+def _check_point(latitude, longitude) -> None:
+    for label, value, limit in (("latitude", latitude, 90), ("longitude", longitude, 180)):
+        if (not isinstance(value, (int, float)) or isinstance(value, bool)
+                or not math.isfinite(value) or abs(value) > limit):
+            raise FeatureValidationError(f"{label} must be a number between -{limit} and {limit}, got {value!r}")
+
+
+def _check_name(name: Optional[str]) -> None:
+    if name is not None and (not isinstance(name, str) or len(name) > MAX_NAME_LENGTH):
+        raise FeatureValidationError(f"name must be a string of at most {MAX_NAME_LENGTH} characters")
 
 
 def _now() -> str:
@@ -45,7 +59,10 @@ class FeatureManager:
         return self.types[name]
 
     def _roi_from_point(self, latitude: float, longitude: float):
-        """First candidate from the enabled sources, in priority order."""
+        """``(candidate, validated geometry)`` of the first usable polygon, sources in priority order.
+
+        A source that fails, rejects the coordinate or returns an invalid geometry is skipped.
+        """
         last_error = None
         for source in self._sources():
             try:
@@ -54,8 +71,15 @@ class FeatureManager:
                 log_warning(f"features: source {source.key!r} failed ({exc.kind}): {exc}")
                 last_error = exc
                 continue
-            if candidates:
-                return candidates[0]
+            except ValueError as exc:
+                log_warning(f"features: source {source.key!r} rejected the coordinate: {exc}")
+                last_error = PropertySourceError("unavailable", f"source {source.key!r} rejected the coordinate: {exc}")
+                continue
+            for candidate in candidates:
+                try:
+                    return candidate, validate_geometry(candidate.geometry)
+                except InvalidGeometryError as exc:
+                    log_warning(f"features: source {source.key!r} returned an invalid geometry, skipped: {exc}")
         if last_error is not None:
             raise last_error
         raise RoiNotFoundError(f"no source returned a polygon at ({latitude}, {longitude})")
@@ -77,14 +101,18 @@ class FeatureManager:
         by_point = latitude is not None or longitude is not None
         if by_point == (geometry is not None) or (by_point and (latitude is None or longitude is None)):
             raise FeatureValidationError("give either a geometry or both latitude and longitude")
+        if by_point:
+            _check_point(latitude, longitude)
+        _check_name(name)
         if id is not None and not (isinstance(id, str) and 0 < len(id) <= 64):
             raise FeatureValidationError("id must be a string of 1 to 64 characters")
         values = ftype.validate_attributes(attributes)
         source_id = None
         if by_point:
-            candidate = self._roi_from_point(latitude, longitude)
-            geometry, area = candidate.geometry, candidate.area_ha
-            source, source_id, name = candidate.source, candidate.candidate_id, name or candidate.name
+            candidate, geometry = self._roi_from_point(latitude, longitude)
+            area = candidate.area_ha or area_ha(geometry)
+            source, source_id = candidate.source, candidate.candidate_id
+            name = name or (candidate.name or "")[:MAX_NAME_LENGTH] or None
         else:
             geometry = validate_geometry(geometry)
             area, source = area_ha(geometry), source or "manual"
@@ -110,6 +138,7 @@ class FeatureManager:
             FeatureNotFoundError: absent or owned by someone else.
             FeatureValidationError: invalid attributes or geometry.
         """
+        _check_name(name)
         with self._lock:
             current = self.get(feature_id, owner_id)
             if current is None:
@@ -157,10 +186,8 @@ def configure(manifest: Manifest, store: Optional[FeatureStore] = None,
     if not types:
         _manager = None
         return None
+    load_geo_files(manifest)
     enabled = enabled_keys(manifest)
-    for source in load_geo_files(manifest):
-        if source.key not in enabled:
-            log_warning(f"features: geo file {source.key!r} is registered but not in property_sources; it will not be used")
     _manager = FeatureManager(types, store or _default_store(), manifest)
     log_info(f"features: types={','.join(types)} sources={','.join(enabled)}")
     return _manager

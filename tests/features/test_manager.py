@@ -2,6 +2,7 @@ import threading
 
 import pytest
 
+from semente.features import geo_files as geo_files_module
 from semente.features import manager as manager_module
 from semente.features.manager import FeatureManager, configure, get_manager
 from semente.features.model import (
@@ -72,9 +73,70 @@ def test_no_source_finds_roi():
         make(src("a")).create("farm", attributes={"owner_name": "A"}, latitude=-16.6, longitude=-49.2)
 
 
-def test_invalid_coordinate_propagates():
-    with pytest.raises(ValueError, match="Invalid coordinate"):
-        make(src("a", SQUARE)).create("farm", attributes={"owner_name": "A"}, latitude=95, longitude=0)
+@pytest.mark.parametrize("lat, lon, msg", [
+    (95, 0, "latitude must be a number between -90 and 90, got 95"),
+    (0, 181, "longitude must be a number between -180 and 180"),
+    ("abc", 0, "latitude must be a number"),
+    (float("nan"), 0, "latitude must be a number"),
+])
+def test_invalid_coordinate_is_a_clear_validation_error(lat, lon, msg):
+    with pytest.raises(FeatureValidationError, match=msg):
+        make(src("a", SQUARE)).create("farm", attributes={"owner_name": "A"}, latitude=lat, longitude=lon)
+
+
+class _RawSource:
+    """A plain PR #7 PropertySource (no decorator) returning whatever geometry it is given."""
+
+    def __init__(self, key, geometry):
+        self.key, self.geometry = key, geometry
+
+    def find_by_point(self, latitude, longitude, search_radius_m=2000):
+        from semente.property_sources import GeometryOrigin, PropertyCandidate
+        return [PropertyCandidate(candidate_id=f"{self.key}-1", origin=GeometryOrigin.REGISTERED_BOUNDARY,
+                                  source=self.key, geometry=self.geometry, area_ha=0.0)]
+
+    def find_by_id(self, identifier):
+        return None
+
+
+BOWTIE = {"type": "Polygon", "coordinates": [[[0, 0], [1, 1], [1, 0], [0, 1], [0, 0]]]}
+POINT = {"type": "Point", "coordinates": [0, 0]}
+
+
+@pytest.mark.parametrize("bad", [BOWTIE, POINT])
+def test_raw_source_with_invalid_geometry_is_never_persisted(bad):
+    pytest.importorskip("shapely")
+    attrs = {"owner_name": "A"}
+    m = make(_RawSource("raw", bad))
+    with pytest.raises(RoiNotFoundError):
+        m.create("farm", attributes=attrs, latitude=-16.6, longitude=-49.2)
+    assert m.list() == []
+    fallback = make(_RawSource("raw", bad), _RawSource("good", SQUARE)).create("farm", attributes=attrs, latitude=-16.6, longitude=-49.2)
+    assert fallback.source == "good" and fallback.area_ha > 0  # area recomputed from the validated geometry
+    assert [f.id for f in m.list()] == [] and len(make(_RawSource("raw", bad)).list()) == 0
+
+
+def test_source_rejecting_the_coordinate_is_skipped():
+    from semente.property_sources import BufferSource
+    f = make(BufferSource(), src("ok", SQUARE)).create("farm", attributes={"owner_name": "A"}, latitude=88, longitude=0)
+    assert f.source == "ok"
+
+
+def test_name_and_string_attribute_limits():
+    from semente.features.model import MAX_NAME_LENGTH, MAX_STR_ATTRIBUTE_LENGTH
+    m = make()
+    with pytest.raises(FeatureValidationError, match="name must be a string of at most 200"):
+        m.create("farm", name="x" * (MAX_NAME_LENGTH + 1), attributes={"owner_name": "A"}, geometry=SQUARE)
+    with pytest.raises(FeatureValidationError, match="owner_name must be at most 1000 characters"):
+        m.create("farm", attributes={"owner_name": "x" * (MAX_STR_ATTRIBUTE_LENGTH + 1)}, geometry=SQUARE)
+    f = m.create("farm", name="x" * MAX_NAME_LENGTH, attributes={"owner_name": "x" * MAX_STR_ATTRIBUTE_LENGTH}, geometry=SQUARE)
+    with pytest.raises(FeatureValidationError, match="name must be"):
+        m.update(f.id, name="y" * (MAX_NAME_LENGTH + 1))
+
+
+def test_long_source_name_is_truncated_not_fatal():
+    hit = src("h", {"type": "Feature", "properties": {"name": "n" * 500}, "geometry": SQUARE})
+    assert len(make(hit).create("farm", attributes={"owner_name": "A"}, latitude=-16.6, longitude=-49.2).name) == 200
 
 
 @pytest.mark.parametrize("kwargs", [
@@ -225,7 +287,7 @@ def test_geo_file_not_in_property_sources_warns(tmp_path, monkeypatch):
 
     gpd.GeoDataFrame({"id": ["a"]}, geometry=[Polygon(SQUARE["coordinates"][0])], crs=4326).to_file(tmp_path / "p.geojson", driver="GeoJSON")
     warnings = []
-    monkeypatch.setattr(manager_module, "log_warning", warnings.append)
+    monkeypatch.setattr(geo_files_module, "log_warning", warnings.append)
     configure(Manifest(name="t", geo_files={"plots": "p.geojson"}, source_dir=tmp_path,
                        feature_types={"farm": {}}))
     assert any("plots" in w and "not in property_sources" in w for w in warnings)
