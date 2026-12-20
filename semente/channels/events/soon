@@ -1,0 +1,7 @@
+NOT IMPLEMENTED YET (marker: soon).
+
+Event/bus channels: queues, webhooks, sockets and terminal/IDE sessions.
+
+The category exists so these transports have a home; which specific adapters
+get built is decided when there is a use case. Each one normalizes its
+transport into the same harness input event used by messaging channels.

@@ -35,8 +35,7 @@ The chain is composed once by the harness (`get_harness`) and reused at:
 | Logs | Every guard can provide a `mask()` — log lines keep the shape, drop the values |
 
 The manifest feature toggle `guardrails` (default `true`) turns the whole
-chain off if you ever need it (`features.guardrails: false`); the legacy key
-`pii_guardrail` is still accepted with a deprecation warning.
+chain off if you ever need it (`features.guardrails: false`).
 
 ## Writing your own
 
@@ -48,7 +47,7 @@ for the common regex case):
 
 ```python
 import re
-from semente.guardrails import RegexGuardrail
+from semente.gates.policy.guardrails import RegexGuardrail
 
 class PhoneGuardrail(RegexGuardrail):
     name = "phone"                    # log-safe identifier
@@ -69,7 +68,7 @@ Return a `blocked` result to refuse the turn entirely — the agent never
 runs and the user receives `response`:
 
 ```python
-from semente.guardrails import GuardrailContext, GuardrailResult, RegexGuardrail
+from semente.gates.policy.guardrails import GuardrailContext, GuardrailResult, RegexGuardrail
 
 class SecretsGuardrail(RegexGuardrail):
     name = "secrets"
@@ -95,13 +94,13 @@ protocol — no inheritance required.
 
 Guard | Import | Behavior
 ---|---|---
-`EmailGuardrail` | `from semente.guardrails import EmailGuardrail` | Redacts e-mail addresses (format-based)
-`CardGuardrail` | `from semente.guardrails import CardGuardrail` | Redacts card numbers (grouped or brand-prefixed, Luhn-validated); bare 13–16 digit numbers are intentionally ignored — 1 in 9 passes Luhn by chance
+`EmailGuardrail` | `from semente.gates.policy.guardrails import EmailGuardrail` | Redacts e-mail addresses (format-based)
+`CardGuardrail` | `from semente.gates.policy.guardrails import CardGuardrail` | Redacts card numbers (grouped or brand-prefixed, Luhn-validated); bare 13–16 digit numbers are intentionally ignored — 1 in 9 passes Luhn by chance
 
 ## GuardrailContext and GuardrailResult
 
 ```python
-from semente.guardrails import GuardrailContext, GuardrailResult
+from semente.gates.policy.guardrails import GuardrailContext, GuardrailResult
 
 @dataclass
 class GuardrailContext:

@@ -5,7 +5,7 @@ It was extracted from [Pasto Legal](https://github.com/lapig-ufg/pasto-legal)
 (LAPIG/UFG) — an AI assistant that delivers satellite-based pasture diagnostics
 to Brazilian ranchers over WhatsApp.
 
-Semente keeps the domain-neutral engine (multi-agent workflow, WhatsApp +
+Semente keeps the domain-neutral engine (multi-agent pipeline, WhatsApp +
 Streamlit channels, persona/feedback loop, PII guardrails, i18n prompts, TTS)
 and lets you grow a new land-use assistant by supplying a **domain** — tools,
 knowledge base, skills, and prompts.
@@ -78,6 +78,10 @@ python main.py          # FastAPI WhatsApp webhook on :3000
 ngrok http 3000         # expose it, then set the WhatsApp webhook URL
 ```
 
+Every app also exposes the always-on base API under `/v1` (`/v1/health`,
+`/v1/runs`, `/v1/users/{user_id}/session_state`). See the
+[Base API](docs/guide/api.md) guide.
+
 Requires `WHATSAPP_*` and `VALKEY_*` env vars (see `.env.example` and the
 [deployment guide](docs/deployment/toy-app.md)).
 
@@ -89,7 +93,7 @@ Requires `WHATSAPP_*` and `VALKEY_*` env vars (see `.env.example` and the
 User (WhatsApp / Streamlit)
         │
         ▼
-   Semente workflow (the Harness)
+   Semente pipeline (the Harness)
    ├── Input step (media → text, geo → GeoJSON)
    ├── PII guardrail
    ├── Onboarding check (terms + persona)
@@ -127,12 +131,14 @@ channels: [streamlit]
 ## Manifest reference
 
 ```yaml
-name: my-app                 # app name (workflow name)
+name: my-app                 # app name
 language: pt-BR              # optional; loads prompts/<lang>/ if present
 domain_module: domain        # import path exposing `domain_spec`
 prompts_dir: domain/prompts  # optional; explicit prompts dir
 engine: agno                 # agno (default) | adk | bare
-channels: [streamlit]        # streamlit and/or whatsapp
+channels: [streamlit]        # enabled channels (streamlit, whatsapp, custom)
+interfaces: []               # enabled agent-facing interfaces (a2a, custom)
+gates: []                    # enabled gates registered by build_app
 features:                    # booleans default to true
   tts: true                  # TTS tool on the welcoming agent
   interaction-assessment: true  # satisfaction/persona loop + remediation; or
@@ -205,7 +211,7 @@ where the release workflow reads it.
 | [Prompts & i18n](docs/guide/prompts.md) | YAML prompts + localization |
 | [Channels](docs/guide/channels.md) | WhatsApp + Streamlit |
 | [Engines](docs/guide/engines.md) | agno / adk / bare backends |
-| [Architecture](docs/architecture/README.md) | Harness pipeline + package map |
+| [Architecture](docs/architecture/index.md) | Harness pipeline + package map |
 | [Deploy the Toy App](docs/deployment/toy-app.md) | Full deployment walkthrough |
 | [Pasto Legal](docs/showcase/pasto-legal.md) | The first seed, as a showcase |
 

@@ -1,8 +1,9 @@
 # Canais
 
-O Semente traz três canais: **WhatsApp** (produção, para usuários finais),
-**Streamlit** (desenvolvimento, para depuração) e **A2A** (agente-para-agente).
-Todos executam o mesmo Harness.
+O Semente traz dois canais — **WhatsApp** (produção, para usuários finais) e
+**Streamlit** (desenvolvimento, para depuração) — e uma **interface de agente
+A2A** (agente-para-agente). Canais e interface executam o mesmo Harness; o
+código vive em `semente/channels/` e `semente/interfaces/`, respectivamente.
 
 ## Streamlit
 
@@ -17,7 +18,7 @@ semente launch streamlit
 Ou execute o script diretamente:
 
 ```bash
-streamlit run "$(python -c 'import semente, pathlib; print(pathlib.Path(semente.__file__).parent / "interfaces/streamlit/streamlit_webapp.py")')"
+streamlit run "$(python -c 'import semente, pathlib; print(pathlib.Path(semente.__file__).parent / "channels/ui/streamlit/streamlit_webapp.py")')"
 ```
 
 ## WhatsApp
@@ -70,15 +71,18 @@ Aponte a URL do webhook do WhatsApp para a URL HTTPS do ngrok.
 
 ## A2A
 
-O canal A2A expõe o agente pelo
+A interface A2A expõe o agente pelo
 [protocolo Agent2Agent](https://a2a-protocol.org), para que outros agentes
-(de qualquer framework) o descubram e o chamem. Ele passa pelo mesmo Harness dos
-demais canais, então guardrails, sumarização e sessões se aplicam.
+(de qualquer framework) o descubram e o chamem. Ela passa pelo mesmo Harness
+dos canais, então guardrails, sumarização e sessões se aplicam.
 
-Habilite-o e execute o ponto de entrada FastAPI:
+Habilite-a no manifesto e execute o ponto de entrada FastAPI:
+
+```yaml
+interfaces: [a2a]
+```
 
 ```bash
-semente channel a2a --enable
 python main.py
 ```
 
@@ -151,6 +155,59 @@ conversa.
 
 ## Adicionando um canal
 
-Canais são fábricas de roteadores FastAPI conectadas em
-`semente.build.build_app`. Para adicionar um, implemente o roteador e registre-o
-em `build_app` com base na lista `channels` do manifesto.
+Um canal é um adaptador de borda: monta rotas de transporte no app ASGI e
+aguarda `harness.arun(...)`. Implemente o contrato `Channel` e registre a
+instância com `build_app`:
+
+```python
+from semente.channels import Channel
+
+
+class MyChannel(Channel):
+    type = "my-channel"
+
+    def mount(self, app, *, harness, manifest):
+        @app.post("/my-channel")
+        async def receive(payload: dict):
+            result = await harness.arun(
+                user_id=payload["user_id"],
+                session_id=payload["user_id"],
+                input=payload["message"],
+                channel=self.type,
+            )
+            return {"content": result.content}
+
+
+app = build_app("semente.yaml", channels=[MyChannel()])
+```
+
+Habilite-o pelo nome no manifesto:
+
+```yaml
+channels: [streamlit, my-channel]
+```
+
+`DomainSpec.channels` pode restringir ainda mais o conjunto. Uma lista vazia
+significa "sem restrição"; quando as duas listas não estão vazias, o canal
+precisa estar nas duas. Um canal registrado mas desabilitado fica inerte.
+
+Canais embutidos são importados automaticamente quando o manifesto os nomeia
+sem instância: hoje, `whatsapp`. Canais próprios ainda precisam de
+`build_app(channels=[...])`. Veja [Interfaces](interfaces.md) para a
+contraparte voltada a agentes.
+
+## Exemplo mínimo
+
+`examples/minimal-chat/app/channels.py` implementa `SimpleChannel`:
+
+- `POST /simple/run` — `{user_id, message, session_id?}` roda um turno da harness.
+- `GET /simple/session/{user_id}` — devolve o estado de sessão persistido.
+
+```bash
+cd examples/minimal-chat
+python main.py
+curl -X POST localhost:3000/simple/run \
+  -H 'Content-Type: application/json' \
+  -d '{"user_id":"u1","message":"hello"}'
+curl localhost:3000/simple/session/u1
+```

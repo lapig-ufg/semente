@@ -1,8 +1,9 @@
 # Channels
 
-Semente ships three channels: **WhatsApp** (production, for end users),
-**Streamlit** (development, for debugging) and **A2A** (agent-to-agent). All of
-them run the same Harness.
+Semente ships two channels — **WhatsApp** (production, for end users) and
+**Streamlit** (development, for debugging) — and one **A2A** agent interface
+(agent-to-agent). Channels and the interface all run the same Harness; their
+code lives under `semente/channels/` and `semente/interfaces/` respectively.
 
 ## Streamlit
 
@@ -17,7 +18,7 @@ semente launch streamlit
 Or run the script directly:
 
 ```bash
-streamlit run "$(python -c 'import semente, pathlib; print(pathlib.Path(semente.__file__).parent / "interfaces/streamlit/streamlit_webapp.py")')"
+streamlit run "$(python -c 'import semente, pathlib; print(pathlib.Path(semente.__file__).parent / "channels/ui/streamlit/streamlit_webapp.py")')"
 ```
 
 ## WhatsApp
@@ -70,15 +71,18 @@ Point the WhatsApp webhook URL at the ngrok HTTPS URL.
 
 ## A2A
 
-The A2A channel exposes the agent over the
+The A2A interface exposes the agent over the
 [Agent2Agent protocol](https://a2a-protocol.org), so other agents (any
 framework) can discover and call it. It goes through the same Harness as the
-other channels, so guardrails, summarization and sessions all apply.
+channels, so guardrails, summarization and sessions all apply.
 
-Enable it and run the FastAPI entry point:
+Enable it in the manifest and run the FastAPI entry point:
+
+```yaml
+interfaces: [a2a]
+```
 
 ```bash
-semente channel a2a --enable
 python main.py
 ```
 
@@ -150,6 +154,59 @@ conversation.
 
 ## Adding a channel
 
-Channels are FastAPI router factories wired in `semente.build.build_app`.
-To add one, implement the router and register it in `build_app` based on the
-manifest `channels` list.
+A channel is an edge adapter: it mounts transport routes on the ASGI app and
+awaits `harness.arun(...)`. Implement the `Channel` contract and register the
+instance with `build_app`:
+
+```python
+from semente.channels import Channel
+
+
+class MyChannel(Channel):
+    type = "my-channel"
+
+    def mount(self, app, *, harness, manifest):
+        @app.post("/my-channel")
+        async def receive(payload: dict):
+            result = await harness.arun(
+                user_id=payload["user_id"],
+                session_id=payload["user_id"],
+                input=payload["message"],
+                channel=self.type,
+            )
+            return {"content": result.content}
+
+
+app = build_app("semente.yaml", channels=[MyChannel()])
+```
+
+Enable it by name in the manifest:
+
+```yaml
+channels: [streamlit, my-channel]
+```
+
+`DomainSpec.channels` can narrow the set further. An empty list means "no
+restriction"; when both lists are non-empty, a channel must be enabled in
+both. A registered but disabled channel is inert.
+
+Built-in channels are imported automatically when the manifest names them
+without an instance: today `whatsapp`. Custom channels still need
+`build_app(channels=[...])`. See [Interfaces](interfaces.md) for the
+agent-facing counterpart.
+
+## Minimal example
+
+`examples/minimal-chat/app/channels.py` implements `SimpleChannel`:
+
+- `POST /simple/run` — `{user_id, message, session_id?}` runs one harness turn.
+- `GET /simple/session/{user_id}` — returns the persisted session state.
+
+```bash
+cd examples/minimal-chat
+python main.py
+curl -X POST localhost:3000/simple/run \
+  -H 'Content-Type: application/json' \
+  -d '{"user_id":"u1","message":"hello"}'
+curl localhost:3000/simple/session/u1
+```

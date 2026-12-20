@@ -10,6 +10,7 @@ duplicates loop logic.
 
 from __future__ import annotations
 
+import asyncio
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any
@@ -70,6 +71,27 @@ class Provider(ABC):
         ``url``); a provider that cannot take media ignores it.
         """
         ...
+        ...
+
+    async def agenerate(
+        self,
+        system: str,
+        message: str | None = None,
+        model_id: str | None = None,
+        tools: list[Tool] | None = None,
+        history: list | None = None,
+        media: list[dict] | None = None,
+    ) -> GenerateResult:
+        """Async round-trip. Providers without a native async path use a thread."""
+        return await asyncio.to_thread(
+            self.generate,
+            system,
+            message=message,
+            model_id=model_id,
+            tools=tools,
+            history=history,
+            media=media,
+        )
 
     def user_turn(self, message: str, media: list[dict] | None = None) -> Any:
         """Provider-native turn for the user's message (+ optional media)."""

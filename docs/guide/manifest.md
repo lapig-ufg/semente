@@ -9,7 +9,9 @@ language: pt-BR              # optional; loads prompts/<lang>/ if present
 domain_module: domain        # import path exposing `domain_spec`
 prompts_dir: domain/prompts  # optional; explicit prompts dir (overrides language)
 engine: agno                 # agno (default) | adk | bare
-channels: [streamlit]        # streamlit, whatsapp and/or a2a
+channels: [streamlit]        # enabled channels (streamlit, whatsapp, your own)
+interfaces: []               # enabled agent-facing interfaces (e.g. a2a)
+gates: []                    # enabled gates registered by build_app
 features:                    # booleans default to true (terms-acceptance: false)
   onboarding: true           # welcome + name/role step before the main agent; false = answer right away
   first-contact: true        # first-contact persona meeting (greet + name/role); false = no greeting/name-role
@@ -35,9 +37,38 @@ models:                      # optional override of env-var model config
 | `domain_module` | `str` | `domain` | Import path of the module exposing `domain_spec`. |
 | `prompts_dir` | `str` | — | Explicit prompts directory (relative to cwd). Overrides `language`. |
 | `engine` | `str` | `agno` | Agent engine: `agno`, `adk`, or `bare`. See [Engines](engines.md). |
-| `channels` | `list` | `[streamlit]` | `streamlit`, `whatsapp` and/or `a2a`. |
+| `channels` | `list` | `[streamlit]` | Enabled channels. `streamlit` is the launcher UI; `whatsapp` and custom names are mounted by `build_app` when registered there. |
+| `interfaces` | `list` | `[]` | Enabled agent-facing interfaces (`a2a`, custom names). |
+| `gates` | `list` | `[]` | Enabled gates registered by `build_app(gates=[...])`. |
 | `features` | `dict` | all `true` (except `terms-acceptance`) | Feature toggles (see below). |
 | `models` | `dict` | — | Overrides the `.env` model config. |
+
+## Component enable/disable
+
+`channels`, `interfaces` and `gates` only **enable or disable** components
+registered in code:
+
+```python
+app = build_app(
+    "semente.yaml",
+    channels=[MyChannel()],
+    interfaces=[A2A()],
+    gates=[MyGate()],
+)
+```
+
+- A component passed to `build_app` but not listed here is registered but
+  inert (logged, not mounted/run).
+- If a listed name is a built-in (`whatsapp`, `a2a`) and no instance was
+  passed, it is imported automatically from the built-in registry. Custom
+  components still need an instance in code. There are no built-in gates yet.
+- `DomainSpec.channels`, `DomainSpec.interfaces` and `DomainSpec.gates` can
+  narrow the set further. When both the manifest and the domain list names,
+  a component must be enabled in **both**.
+- An empty list means "no restriction" from that layer.
+
+The always-on base HTTP API (`/v1`) is mounted by `build_app` regardless of
+these lists; see [Base API](api.md).
 
 ## Engine resolution
 
@@ -93,21 +124,6 @@ is never called. The persona management loop (`interaction-assessment`) is
 unaffected — it keeps refining preferences and regionality; only the
 declaration of name/role is skipped.
 
-### Legacy `terms_text`
-
-The terms reference used to live in `agents.yml` (`welcoming_agent.terms_text`).
-It now comes from `features.terms-acceptance.file`; apps can delete the old
-key from their prompts.
-
-> **Legacy aliases:** the old `features.feedback_workflow` and
-> `features.feedback` keys still load (merged into
-> `interaction-assessment`, with deprecation warnings) — rename them in
-> your manifest.
->
-> **Legacy alias:** the old `features.pii_guardrail` key still loads
-> (normalized to `guardrails`, with a deprecation warning) — rename it in
-> your manifest.
-
 ## Model resolution
 
 Models are configured primarily through environment variables:
@@ -131,8 +147,8 @@ models:
 ## A2A agent card
 
 Optional `a2a` block that customizes the Agent Card served by the
-[A2A channel](/guide/channels#a2a). Without it, the card uses the manifest name
-and a default `chat` skill.
+[A2A interface](/guide/interfaces#built-in-a2a). Without it, the card uses the
+manifest name and a default `chat` skill.
 
 ```yaml
 a2a:

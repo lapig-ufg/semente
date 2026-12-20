@@ -35,8 +35,7 @@ A cadeia é composta uma vez pelo harness (`get_harness`) e reutilizada em:
 | Logs | Todo guard pode fornecer um `mask()` — as linhas de log mantêm a forma e descartam os valores |
 
 O interruptor de feature `guardrails` no manifesto (padrão `true`) desliga toda a
-cadeia se um dia você precisar (`features.guardrails: false`); a chave legada
-`pii_guardrail` ainda é aceita com um aviso de depreciação.
+cadeia se um dia você precisar (`features.guardrails: false`).
 
 ## Escrevendo os seus
 
@@ -48,7 +47,7 @@ interfaces. Implemente o protocolo de dois atributos (ou herde de
 
 ```python
 import re
-from semente.guardrails import RegexGuardrail
+from semente.gates.policy.guardrails import RegexGuardrail
 
 class PhoneGuardrail(RegexGuardrail):
     name = "phone"                    # identificador seguro para logs
@@ -70,7 +69,7 @@ Retorne um resultado `blocked` para recusar o turno por completo — o agente
 nunca executa e o usuário recebe `response`:
 
 ```python
-from semente.guardrails import GuardrailContext, GuardrailResult, RegexGuardrail
+from semente.gates.policy.guardrails import GuardrailContext, GuardrailResult, RegexGuardrail
 
 class SecretsGuardrail(RegexGuardrail):
     name = "secrets"
@@ -96,13 +95,13 @@ protocolo — sem necessidade de herança.
 
 Guard | Import | Comportamento
 ---|---|---
-`EmailGuardrail` | `from semente.guardrails import EmailGuardrail` | Oculta endereços de e-mail (baseado em formato)
-`CardGuardrail` | `from semente.guardrails import CardGuardrail` | Oculta números de cartão (agrupados ou com prefixo de bandeira, validados por Luhn); números soltos de 13–16 dígitos são intencionalmente ignorados — 1 em 9 passa no Luhn por acaso
+`EmailGuardrail` | `from semente.gates.policy.guardrails import EmailGuardrail` | Oculta endereços de e-mail (baseado em formato)
+`CardGuardrail` | `from semente.gates.policy.guardrails import CardGuardrail` | Oculta números de cartão (agrupados ou com prefixo de bandeira, validados por Luhn); números soltos de 13–16 dígitos são intencionalmente ignorados — 1 em 9 passa no Luhn por acaso
 
 ## GuardrailContext e GuardrailResult
 
 ```python
-from semente.guardrails import GuardrailContext, GuardrailResult
+from semente.gates.policy.guardrails import GuardrailContext, GuardrailResult
 
 @dataclass
 class GuardrailContext:

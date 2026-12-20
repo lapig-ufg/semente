@@ -8,6 +8,7 @@ frustration turn and completes the stored row one turn later from
 ``assessment.pending``.
 """
 
+import asyncio
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -77,6 +78,14 @@ class _FakePersona:
         return _FakeTurn(structured=PersonaUpdate())
 
 
+def _process(harness, session, text, state):
+    return asyncio.run(harness._process_feedback(session, text, state))
+
+
+def _apology(harness, routed):
+    return asyncio.run(harness._generate_apology(routed))
+
+
 def _harness() -> Harness:
     return Harness(agent=object(), welcoming_agent=object(), manifest=Manifest(name="test-app"))
 
@@ -132,7 +141,7 @@ def test_frustration_registers_rejected_and_opens_pending(db, feedback_agents):
     harness = _harness()
 
     session = _session_with_bad_answer()
-    needs_remediation = harness._process_feedback(
+    needs_remediation = _process(harness,
         session, "This answer is wrong!", session.session_state
     )
 
@@ -162,7 +171,7 @@ def test_topic_change_registers_but_skips_remediation(db, feedback_agents):
     harness = _harness()
 
     session = _session_with_bad_answer()
-    needs_remediation = harness._process_feedback(
+    needs_remediation = _process(harness,
         session, "What's 2 + 2?", session.session_state
     )
 
@@ -193,7 +202,7 @@ def test_generate_apology_orders_parts(feedback_agents):
     harness = _harness()
     routed = StepOutput(content="The corrected answer.")
 
-    final = harness._generate_apology(routed)
+    final = _apology(harness, routed)
 
     parts = final.content.split("\n\n")
     assert parts[0].startswith("Sorry! The previous answer was wrong.")
@@ -202,7 +211,7 @@ def test_generate_apology_orders_parts(feedback_agents):
 
     # Audio channel: one item per part, in the same order.
     audio_routed = StepOutput(content="The corrected answer.", audio=[object()])
-    audio_final = harness._generate_apology(audio_routed)
+    audio_final = _apology(harness, audio_routed)
     assert len(audio_final.audio) == 3
     assert audio_final.audio[0].transcript.startswith("Sorry!")
     assert audio_final.audio[1].transcript == "The corrected answer."
@@ -215,7 +224,7 @@ def test_generate_apology_failure_keeps_answer(feedback_agents):
     harness = _harness()
 
     routed = StepOutput(content="The corrected answer.")
-    final = harness._generate_apology(routed)
+    final = _apology(harness, routed)
 
     assert final.content == "The corrected answer."
 
@@ -230,13 +239,13 @@ def test_positive_evaluation_completes_dpo_pair(db, feedback_agents):
     harness = _harness()
 
     session = _session_with_bad_answer()
-    harness._process_feedback(session, "wrong answer!", session.session_state)
+    _process(harness, session, "wrong answer!", session.session_state)
     record_id = session.interaction_assessment.pending.record_id
     session.interaction_assessment.pending.new_response = "The area is 1,500 hectares."
 
     # Turn n+1: the user confirms the new answer helped.
     feedback_agents["satisfaction"].level = 5
-    needs_remediation = harness._process_feedback(
+    needs_remediation = _process(harness,
         session, "Now it's perfect!", session.session_state
     )
 
@@ -261,7 +270,7 @@ def test_history_written_when_cycle_completes(db, feedback_agents):
     session.session_state["recent_agent_runs"] = [
         {"user": "all good so far?", "assistant": "Yes!", "tools": [], "messages": []}
     ]
-    harness._process_feedback(session, "wrong answer!", session.session_state)
+    _process(harness, session, "wrong answer!", session.session_state)
     record_id = session.interaction_assessment.pending.record_id
     session.interaction_assessment.pending.new_response = "The area is 1,500 hectares."
 
@@ -272,7 +281,7 @@ def test_history_written_when_cycle_completes(db, feedback_agents):
 
     # Turn n+1: the user approves the remediation.
     feedback_agents["satisfaction"].level = 5
-    harness._process_feedback(session, "Much better!", session.session_state)
+    _process(harness, session, "Much better!", session.session_state)
     pending = session.interaction_assessment.pending
     assert pending is not None and pending.closed is True
 
@@ -299,13 +308,13 @@ def test_failed_remediation_recorded_for_analysis(db, feedback_agents):
     harness = _harness()
 
     session = _session_with_bad_answer()
-    harness._process_feedback(session, "wrong answer!", session.session_state)
+    _process(harness, session, "wrong answer!", session.session_state)
     record_id = session.interaction_assessment.pending.record_id
     session.interaction_assessment.pending.new_response = "The area is 999 hectares."
 
     # Turn n+1: still dissatisfied with the new answer.
     feedback_agents["satisfaction"].level = 2
-    harness._process_feedback(session, "It got even worse!", session.session_state)
+    _process(harness, session, "It got even worse!", session.session_state)
 
     assert session.interaction_assessment.pending.closed is True
     record = db.query(NegativeFeedback).filter(NegativeFeedback.id == record_id).first()
@@ -320,13 +329,13 @@ def test_neutral_evaluation_leaves_row_untouched(db, feedback_agents):
     harness = _harness()
 
     session = _session_with_bad_answer()
-    harness._process_feedback(session, "wrong answer!", session.session_state)
+    _process(harness, session, "wrong answer!", session.session_state)
     record_id = session.interaction_assessment.pending.record_id
     session.interaction_assessment.pending.new_response = "The area is 1,500 hectares."
 
     # Turn n+1: the user moves on without evaluating.
     feedback_agents["satisfaction"].level = 3
-    harness._process_feedback(session, "Tell me today's weather?", session.session_state)
+    _process(harness, session, "Tell me today's weather?", session.session_state)
 
     assert session.interaction_assessment.pending.closed is True
     record = db.query(NegativeFeedback).filter(NegativeFeedback.id == record_id).first()
@@ -341,13 +350,13 @@ def test_negative_evaluation_marks_row_approved_false(db, feedback_agents):
     harness = _harness()
 
     session = _session_with_bad_answer()
-    harness._process_feedback(session, "wrong answer!", session.session_state)
+    _process(harness, session, "wrong answer!", session.session_state)
     record_id = session.interaction_assessment.pending.record_id
     session.interaction_assessment.pending.new_response = "The area is 1,500 hectares."
 
     # Turn n+1: still dissatisfied with the new answer.
     feedback_agents["satisfaction"].level = 2
-    harness._process_feedback(session, "No, it's still wrong!", session.session_state)
+    _process(harness, session, "No, it's still wrong!", session.session_state)
 
     assert session.interaction_assessment.pending.closed is True
     record = db.query(NegativeFeedback).filter(NegativeFeedback.id == record_id).first()
@@ -364,12 +373,12 @@ def test_new_frustration_after_cycle_closes(db, feedback_agents):
     # Turn n: first frustration (level 1).
     feedback_agents["satisfaction"].level = 1
     session = _session_with_bad_answer()
-    harness._process_feedback(session, "wrong answer!", session.session_state)
+    _process(harness, session, "wrong answer!", session.session_state)
     first_record_id = session.interaction_assessment.pending.record_id
 
     # Turn n+1: negative evaluation — cycle closes, pending consumed.
     feedback_agents["satisfaction"].level = 2
-    harness._process_feedback(session, "Still didn't like it!", session.session_state)
+    _process(harness, session, "Still didn't like it!", session.session_state)
     assert session.interaction_assessment.pending.closed is True
     assert db.query(NegativeFeedback).count() == 1  # no new row this turn
 
@@ -379,7 +388,7 @@ def test_new_frustration_after_cycle_closes(db, feedback_agents):
          "assistant": "The farm's area is still 150 hectares."}
     )
     feedback_agents["satisfaction"].level = 1
-    harness._process_feedback(session, "Still wrong!", session.session_state)
+    _process(harness, session, "Still wrong!", session.session_state)
 
     pending = session.interaction_assessment.pending
     assert pending.record_id != first_record_id
@@ -398,7 +407,7 @@ def test_positive_without_pending_still_saves_history(db, feedback_agents):
     session.session_state["recent_agent_runs"] = [
         {"user": "What's the area of the farm?", "assistant": "The area is 150 hectares.", "tools": [], "messages": []}
     ]
-    harness._process_feedback(session, "thanks!", session.session_state)
+    _process(harness, session, "thanks!", session.session_state)
 
     assert session.interaction_assessment.pending is None
     assert db.query(PositiveFeedback).filter(

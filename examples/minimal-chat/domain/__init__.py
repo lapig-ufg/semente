@@ -9,7 +9,7 @@ Guardrails.
 import re
 
 from semente.domain import DomainSpec
-from semente.guardrails import (
+from semente.gates.policy.guardrails import (
     EmailGuardrail,
     GuardrailContext,
     GuardrailResult,
@@ -59,4 +59,6 @@ domain_spec = DomainSpec(
     name="minimal-chat",
     tools=[echo, print_geojson],
     guardrails=[PhoneGuardrail(), EmailGuardrail(), CredentialsBlocker()],
+    channels=["simple"],
+    gates=["max-length"],
 )

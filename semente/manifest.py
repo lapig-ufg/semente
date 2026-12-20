@@ -1,7 +1,7 @@
 """App manifest — parsed ``semente.yaml``.
 
-Kept in its own module (not in build.py) to avoid a circular import: the
-workflow builder needs it, and build.py imports the workflow builder.
+Kept in its own module so the harness/application builders can import it
+without importing ``semente.build``.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from typing import Any
 import yaml
 
 from pydantic import BaseModel, Field
-from semente.logging import log_debug, log_info, log_warning
+from semente.logging import log_debug, log_info
 
 
 def _feature_summary(features: dict) -> str:
@@ -62,9 +62,11 @@ class Manifest:
     prompts_dir: str | None = None
     engine: str | None = None  # None -> SEMENTE_ENGINE env var -> "agno"
     channels: list[str] = field(default_factory=lambda: ["streamlit"])
+    interfaces: list[str] = field(default_factory=list)
+    gates: list[str] = field(default_factory=list)
     features: dict[str, Any] = field(default_factory=dict)
     models: dict[str, Any] = field(default_factory=dict)
-    # Optional Agent Card details for the ``a2a`` channel: ``description``,
+    # Optional Agent Card details for the ``a2a`` interface: ``description``,
     # ``version`` and ``skills`` (list of {id, name, description, tags, examples}).
     a2a: dict[str, Any] = field(default_factory=dict)
     # Directory the manifest was loaded from (not serialized); used to resolve
@@ -76,75 +78,39 @@ class Manifest:
         with open(path, encoding="utf-8") as f:
             data = yaml.safe_load(f) or {}
         features_data = data.get("features", {})
-        # Legacy alias: the old hard-wired PII stage was features.pii_guardrail
-        # and became the pluggable features.guardrails. Normalized here so the
-        # rest of the code (and to_dict) sees a single key.
-        if "pii_guardrail" in features_data:
-            log_warning("features.pii_guardrail is deprecated; rename it to features.guardrails")
-            if "guardrails" not in features_data:
-                features_data["guardrails"] = features_data.pop("pii_guardrail")
-            else:
-                features_data = {k: v for k, v in features_data.items() if k != "pii_guardrail"}
-        # Legacy keys (normalized here, like the pii_guardrail alias above):
-        # `feedback_workflow` (the per-turn loop gate), `feedback` (its DPO/SFT
-        # capture, enable + window_size), and the branch-intermediate
-        # `interaction_assessment` snake_case spelling — `interaction-assessment`
-        # (kebab-case, the feature-naming convention) subsumes all of them.
-        # An explicit kebab-case key wins entirely; with only legacy keys, the
-        # `feedback` dict decides the structure/window and any `false` gate
-        # disables the feature.
-        ia_val = features_data.pop("interaction-assessment", None)
-        if ia_val is None:
-            ia_val = features_data.pop("interaction_assessment", None)
-            if ia_val is not None:
-                log_warning("features.interaction_assessment is deprecated; rename it to features.interaction-assessment")
+        # Current feature spellings only (kebab-case). The old aliases were
+        # removed with the workflow-era configuration.
+        ia_val = features_data.get("interaction-assessment")
+        if isinstance(ia_val, FeedbackConfig):
+            pass
+        elif isinstance(ia_val, dict):
+            features_data["interaction-assessment"] = FeedbackConfig(**ia_val)
+        elif ia_val is None:
+            features_data["interaction-assessment"] = FeedbackConfig()
         else:
-            features_data.pop("interaction_assessment", None)
-        feedback_val = features_data.pop("feedback", None)
-        if feedback_val is not None:
-            log_warning("features.feedback is deprecated; rename it to features.interaction-assessment")
-        legacy_loop = features_data.pop("feedback_workflow", None)
-        if legacy_loop is not None:
-            log_warning("features.feedback_workflow is deprecated; rename it to features.interaction-assessment")
+            features_data["interaction-assessment"] = FeedbackConfig(enable=bool(ia_val))
 
-        sources = [ia_val] if ia_val is not None else [v for v in (feedback_val, legacy_loop) if v is not None]
-        gates: list[bool] = []
-        window_size: int | None = None
-        for value in sources:
-            if isinstance(value, dict):
-                gates.append(bool(value.get("enable", True)))
-                if value.get("window_size") is not None:
-                    window_size = value["window_size"]
-            elif isinstance(value, FeedbackConfig):
-                gates.append(value.enable)
-                window_size = value.window_size
-            else:  # bool
-                gates.append(bool(value))
-        features_data["interaction-assessment"] = FeedbackConfig(
-            enable=all(gates),
-            window_size=window_size if window_size is not None else 5,
-        )
-        # Terms gate: absent means off (see TermsConfig). Present forms:
-        # ``terms-acceptance: false`` or ``{enable, file, url}``; the
-        # snake_case spelling is accepted as a legacy alias.
-        terms_val = features_data.pop("terms_acceptance", None)
-        if "terms-acceptance" in features_data:
-            terms_val = features_data["terms-acceptance"]
-        if terms_val is not None:
-            if isinstance(terms_val, TermsConfig):
-                features_data["terms-acceptance"] = terms_val
-            elif isinstance(terms_val, dict):
+        terms_val = features_data.get("terms-acceptance")
+        if terms_val is not None and not isinstance(terms_val, TermsConfig):
+            if isinstance(terms_val, dict):
                 features_data["terms-acceptance"] = TermsConfig(**terms_val)
             else:
                 features_data["terms-acceptance"] = TermsConfig(enable=bool(terms_val))
+
+        channels = list(data.get("channels", ["streamlit"]) or [])
+        interfaces = list(data.get("interfaces", []) or [])
+        gates = list(data.get("gates", []) or [])
+
         manifest = cls(
             name=data.get("name", "semente-app"),
             language=data.get("language", "en"),
             domain_module=data.get("domain_module", "domain"),
             prompts_dir=data.get("prompts_dir"),
             engine=data.get("engine"),
-            channels=data.get("channels", ["streamlit"]),
-            features=data.get("features", {}),
+            channels=channels,
+            interfaces=interfaces,
+            gates=gates,
+            features=features_data,
             models=data.get("models", {}),
             a2a=data.get("a2a") or {},
             source_dir=Path(path).resolve().parent,
@@ -152,7 +118,9 @@ class Manifest:
         log_info(
             f"manifest={Path(path)} name={manifest.name} "
             f"engine={manifest.engine or 'default'} language={manifest.language} "
-            f"channels={','.join(manifest.channels)}"
+            f"channels={','.join(manifest.channels)} "
+            f"interfaces={','.join(manifest.interfaces) or 'none'} "
+            f"gates={','.join(manifest.gates) or 'none'}"
         )
         log_debug(f"manifest features: {_feature_summary(manifest.features)}")
         if manifest.models:
@@ -171,6 +139,10 @@ class Manifest:
         if self.engine:
             data["engine"] = self.engine
         data["channels"] = list(self.channels)
+        if self.interfaces:
+            data["interfaces"] = list(self.interfaces)
+        if self.gates:
+            data["gates"] = list(self.gates)
         if self.features:
             data["features"] = {
                 key: value.model_dump() if isinstance(value, BaseModel) else value

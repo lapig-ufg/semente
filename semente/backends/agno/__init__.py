@@ -323,6 +323,65 @@ class AgnoAgentAdapter:
             metrics=response.metrics,
         )
 
+    async def arun(self, input: AgentInput) -> AgentTurn:
+        """Async version of :meth:`run` (Agno ``arun``)."""
+        state = input.session_state if input.session_state is not None else {}
+        run_input = input.run_input or Input(
+            input=input.text or "",
+            images=list(input.images or []),
+            audios=list(input.audio or []),
+            files=list(input.files or []),
+        )
+        log_info(
+            f"agent={self.name} start model={self.model} "
+            f"input={len(input.text or '')}c "
+            f"media=img:{len(input.images or [])},aud:{len(input.audio or [])},"
+            f"file:{len(input.files or [])}"
+        )
+        started = perf_counter()
+        state[_RUN_INPUT_KEY] = run_input
+        try:
+            response = await self.agent.arun(
+                input.text,
+                images=[to_engine_media(i, EImage) for i in input.images] if input.images else None,
+                audio=[to_engine_media(a, EAudio) for a in input.audio] if input.audio else None,
+                files=[to_engine_media(f, EFile) for f in input.files] if input.files else None,
+                user_id=input.user_id,
+                session_state=state,
+            )
+        except Exception:
+            log_error(
+                f"agent={self.name} failed after "
+                f"{(perf_counter() - started) * 1000:.0f}ms model={self.model}",
+                exc_info=True,
+            )
+            raise
+        finally:
+            state.pop(_RUN_INPUT_KEY, None)
+
+        content = response.content
+        structured = None
+        if content is not None and not isinstance(content, str):
+            structured = content.model_dump() if hasattr(content, "model_dump") else content
+            content = ""
+
+        log_info(
+            f"agent={self.name} done in {(perf_counter() - started) * 1000:.0f}ms "
+            f"content={len(content or '')}c structured={'yes' if structured else 'no'} "
+            f"media=img:{len(response.images or [])},aud:{len(response.audio or [])} "
+            f"{_metrics_summary(response.metrics)}"
+        )
+
+        return AgentTurn(
+            content=content or "",
+            structured=structured,
+            images=response.images,
+            videos=response.videos,
+            audio=response.audio,
+            files=response.files,
+            metrics=response.metrics,
+        )
+
 
 class AgnoBackend(EngineBackend):
     name = "agno"

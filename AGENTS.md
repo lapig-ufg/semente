@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Semente: a domain-neutral multi-agent chat framework (Python 3.12+, `uv`). Apps plug in via a **domain** (`DomainSpec` in `domain/__init__.py`) + **manifest** (`semente.yaml`). Full docs: `docs/` (see `docs/architecture/README.md` for the pipeline and package map).
+Semente: a domain-neutral multi-agent chat framework (Python 3.12+, `uv`). Apps plug in via a **domain** (`DomainSpec` in `domain/__init__.py`) + **manifest** (`semente.yaml`). Full docs: `docs/` (see `docs/architecture/index.md` for the pipeline and package map).
 
 ## Commands
 
@@ -18,6 +18,8 @@ uv venv .venv && source .venv/bin/activate   # install: uv pip install -e ".[dev
 ## Architecture rules (enforced, not just convention)
 
 - **Domains must be engine-free.** Any `agno` import in `domain/` or `examples/` fails `check_domain_purity.sh`. All engine-specific code lives in `semente/backends/<engine>/`.
+- **`examples/minimal-chat` is the single reference app.** Every major component (channel, interface, gate) gets **exactly one** example there — after the framework tests pass — for manual end-to-end verification. No parallel examples or multiple variants per component.
+- **Components are registered in code, enabled by name.** Channels, interfaces and gates are passed as instances to `build_app(...)`; the manifest (`channels:`, `interfaces:`, `gates:`) and `DomainSpec` only enable/disable registered names. Never add a component by editing `build_app`.
 - **Tools cross engines through `semente/backends/toolkit.py`** (hooks, context, media bag, schema). Write tools once with the `@tool` decorator; `tests/test_parity.py` pins the agno path and the shared seam to identical schema/output/media.
 - Engine selection: manifest `engine` field → `SEMENTE_ENGINE` env → `agno` default (`semente/backends/registry.py`).
 
@@ -30,8 +32,8 @@ uv venv .venv && source .venv/bin/activate   # install: uv pip install -e ".[dev
 
 ## Entry points
 
-- `semente.core.harness.Harness` owns a full user turn; every channel calls `get_harness().run(...)`. Agent construction: `semente/agents/build_agent.py`; programmatic app assembly: `semente/build.py` (`build_app(manifest)` → FastAPI ASGI).
-- `semente` CLI (`semente/cli/`): `init`, `feature <name> --enable|--disable`, `channel <name> --enable|--disable`, `provider`, `status`, `launch streamlit|whatsapp [--demo]`. Toggling edits the manifest only; API keys go to `.env` via `provider key`.
+- `semente.core.harness.Harness` owns a full user turn; every async channel awaits `get_harness().arun(...)` (Streamlit uses the sync `run()` facade). Agent construction: `semente/agents/build_agent.py`; programmatic app assembly: `semente/build.py` (`build_app(manifest, channels=, interfaces=, gates=)` → FastAPI ASGI).
+- `semente` CLI (`semente/cli/`): `init`, `feature <name> --enable|--disable`, `channel <name> --enable|--disable`, `provider`, `status`, `launch streamlit|whatsapp [--demo]`, `mcp --url`. Toggling edits the manifest only; API keys go to `.env` via `provider key`.
 
 ## Docs site
 

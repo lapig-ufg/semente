@@ -2,11 +2,11 @@
 
 The plain value objects the Harness pipeline exchanges with channels
 and persists to the database: the response envelope (``StepOutput``), the
-per-(user, session) conversation record (``AgentSession``) and the
+per-(user, session) conversation record (``Session``) and the
 SQLAlchemy-backed persistence (``SessionStore``).
 
-Historical note: ``StepOutput`` keeps its name for compatibility with the
-channels (WhatsApp/Streamlit read ``response.content``, ``response.images``,
+``StepOutput`` keeps its name for compatibility with the channels
+(WhatsApp/Streamlit read ``response.content``, ``response.images``,
 ``response.audio``, ...) and with the Streamlit debug panel.
 """
 
@@ -32,6 +32,8 @@ class StepOutput:
     success: bool = True
     steps: Optional[list["StepOutput"]] = None
     step_name: Optional[str] = None
+    # The run/turn id used in logs; set by Harness.run (API clients get it back).
+    run_id: Optional[str] = None
 
 
 @dataclass

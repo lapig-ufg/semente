@@ -1,8 +1,8 @@
 """``semente launch`` — start an app interface.
 
-Currently only ``streamlit`` runs as a launcher interface; ``whatsapp`` is a
-build_app/FastAPI channel (``python main.py``), listed so the command surface
-matches the manifest's channel vocabulary.
+Only ``streamlit`` runs as a launcher interface; ``whatsapp`` (channel) and
+``a2a`` (interface) are served by ``python main.py`` (FastAPI). They are listed
+so the command surface matches the manifest's component vocabulary.
 """
 
 from __future__ import annotations
@@ -13,11 +13,12 @@ import sys
 from pathlib import Path
 
 LAUNCHABLE_INTERFACES = ["streamlit"]
-CHANNEL_INTERFACES = ["whatsapp", "a2a"]
+# Non-launcher surfaces served by ``python main.py``: channels and interfaces.
+SERVED_SURFACES = ["whatsapp", "a2a"]
 
 
 def _streamlit_webapp() -> Path:
-    return Path(__file__).parent.parent / "interfaces" / "streamlit" / "streamlit_webapp.py"
+    return Path(__file__).parent.parent / "channels" / "ui" / "streamlit" / "streamlit_webapp.py"
 
 
 def run_streamlit(demo: bool = False) -> None:
@@ -47,9 +48,9 @@ def cmd_launch(interface: str, demo: bool = False) -> None:
     """Dispatch to the interface launcher."""
     if interface == "streamlit":
         run_streamlit(demo=demo)
-    elif interface in CHANNEL_INTERFACES:
+    elif interface in SERVED_SURFACES:
         sys.exit(
-            f"'{interface}' is a webhook channel, not a launcher interface — "
+            f"'{interface}' is a served surface, not a launcher interface — "
             f"it runs via 'python main.py' (FastAPI, see main.py in your app)."
         )
     else:

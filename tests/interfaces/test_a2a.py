@@ -1,4 +1,4 @@
-"""Tests of the A2A (Agent2Agent) channel: Agent Card + JSON-RPC message/send."""
+"""Tests of the A2A (Agent2Agent) interface: Agent Card + JSON-RPC message/send."""
 
 from types import SimpleNamespace
 
@@ -6,7 +6,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from semente.interfaces.a2a import A2A
+from semente.interfaces.agents.a2a import A2A
 from semente.manifest import Manifest
 
 
@@ -22,6 +22,9 @@ class FakeHarness:
         if self.fail:
             raise RuntimeError("boom")
         return SimpleNamespace(content=f"echo: {kwargs['input']}")
+
+    async def arun(self, **kwargs):
+        return self.run(**kwargs)
 
 
 def _client(harness=None, **kwargs) -> tuple[TestClient, FakeHarness]:
@@ -147,7 +150,7 @@ def test_api_key_is_enforced_when_configured():
 def test_manifest_a2a_block_round_trips(tmp_path):
     path = tmp_path / "semente.yaml"
     path.write_text(
-        "name: groot\nchannels: [streamlit, a2a]\na2a:\n  description: Docs helper\n  version: '1.0'\n",
+        "name: groot\nchannels: [streamlit]\ninterfaces: [a2a]\na2a:\n  description: Docs helper\n  version: '1.0'\n",
         encoding="utf-8",
     )
     manifest = Manifest.load(path)

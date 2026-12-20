@@ -29,6 +29,9 @@ domain_spec = DomainSpec(
 | `instructions` | `Callable \| None` | Instruções dinâmicas específicas do domínio. Com `None`, usa-se um construtor genérico (persona + blocos de contexto + `instructions_default`). |
 | `agent_config` | `str` | Chave em `prompts/agents.yml` que seleciona os metadados/instruções do agente. Padrão: `single_agent`. |
 | `guardrails` | `list` | Guardrails de entrada plugáveis opcionais — ocultam trechos sensíveis ou bloqueiam o turno. Veja [Guardrails](guardrails.md). |
+| `channels` | `list` | Nomes de canais registrados (`build_app(channels=[...])`) que este app habilita. Vazio = sem restrição. |
+| `interfaces` | `list` | Nomes de interfaces registradas (`build_app(interfaces=[...])`) que este app habilita. Vazio = sem restrição. |
+| `gates` | `list` | Nomes de gates registrados (`build_app(gates=[...])`) que este app habilita. Vazio = sem restrição. Veja [Gates](gates.md). |
 
 ## Ferramentas e instruções dinâmicas
 

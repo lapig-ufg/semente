@@ -52,7 +52,7 @@ from semente.backends.bare.events import (
 from semente.backends.bare.media import to_wire_parts
 from semente.backends.bare.metrics import AgentMetrics
 from semente.backends.bare.providers import GenerateResult, GeminiProvider, Provider, ToolCall
-from semente.backends.toolkit import StateContext, expand_tools, new_media_bag, run_tool
+from semente.backends.toolkit import StateContext, arun_tool, expand_tools, new_media_bag, run_tool
 from semente.logging import log_debug, log_error, log_info, log_warning
 from semente.skills import Skills
 from semente.tools.types import Input, Tool
@@ -241,6 +241,95 @@ class MyAgent:
         )
         return result.text, metrics
 
+    async def _aexecute(
+        self, input: AgentInput, ctx: StateContext, media_bag: dict
+    ) -> tuple[str, AgentMetrics]:
+        """Async version of :meth:`_execute` (provider + tools awaited)."""
+        from time import perf_counter
+
+        message = input.text or ""
+        media = to_wire_parts(images=input.images, audio=input.audio, files=input.files)
+
+        metrics = AgentMetrics.start(self.provider.name, self.model_id)
+        self.events.emit(AgentEvents.AGENT_START, AgentStartEvent(session_state=ctx.session_state))
+        messages: list[AgentMessage] = [AgentMessage(role="user", content=message)]
+
+        system = self._resolve_instructions(ctx)
+        resolved = self._resolve_tools(ctx)
+        skills = self._resolve_skills(ctx)
+        if skills is not None:
+            system = system + "\n\n" + skills.get_system_prompt_snippet()
+            resolved = resolved + skills.get_tools()
+
+        log_info(
+            f"agent={self.name} start provider={self.provider.name} "
+            f"model={self.model_id} input={len(message)}c "
+            f"tools={len(resolved)} media={len(media)} skills={skills is not None}"
+        )
+
+        input_files = list(input.files or [])
+        history: list = [self.provider.user_turn(message, media)]
+        for round_no in range(_MAX_TOOL_ITERATIONS):
+            log_debug(
+                f"agent={self.name} round={round_no + 1} history={len(history)} "
+                f"tools={len(resolved)}"
+            )
+            round_start = perf_counter()
+            result = await self.provider.agenerate(
+                system, history=history, model_id=self.model_id, tools=resolved or None
+            )
+            round_duration = perf_counter() - round_start
+            metrics.record_round(usage=result.usage, round_duration=round_duration)
+            log_debug(
+                f"agent={self.name} round={round_no + 1} done in {round_duration * 1000:.0f}ms "
+                f"text={len(result.text)}c calls={[c.name for c in result.tool_calls]} "
+                f"usage={result.usage or {}}"
+            )
+            if result.turn is not None:
+                history.append(result.turn)
+
+            if not result.tool_calls:
+                break
+
+            if round_no == _MAX_TOOL_ITERATIONS - 1:
+                log_warning(
+                    f"agent={self.name} tool loop hit the cap "
+                    f"({_MAX_TOOL_ITERATIONS} rounds); returning last text"
+                )
+                break
+
+            messages.extend(
+                AgentMessage(
+                    role="assistant",
+                    tool_name=call.name,
+                    tool_call_id=call.id,
+                    args=dict(call.args),
+                )
+                for call in result.tool_calls
+            )
+            outputs = [
+                (
+                    call,
+                    await self._arun_one(
+                        call, resolved, ctx, media_bag, messages, metrics, input_files
+                    ),
+                )
+                for call in result.tool_calls
+            ]
+            history.extend(self.provider.tool_results_turn(outputs))
+
+        messages.append(AgentMessage(role="assistant", content=result.text))
+        self.events.emit(AgentEvents.AGENT_END, AgentEndEvent(messages=messages))
+        metrics.finish()
+        log_info(
+            f"agent={self.name} done in {metrics.duration * 1000:.0f}ms "
+            f"rounds={metrics.provider_rounds} content={len(result.text)}c "
+            f"tool_calls={len(metrics.tools)} "
+            f"tokens={metrics.tokens.get('input_tokens', 0)}/"
+            f"{metrics.tokens.get('output_tokens', 0)}"
+        )
+        return result.text, metrics
+
     def _run_one(
         self,
         call: ToolCall,
@@ -307,6 +396,61 @@ class MyAgent:
         self.events.emit(AgentEvents.TOOL_EXECUTION_END, end)
         return result
 
+    async def _arun_one(
+        self,
+        call: ToolCall,
+        tools: list[Tool],
+        ctx: StateContext,
+        media_bag: dict,
+        messages: list[AgentMessage],
+        metrics: AgentMetrics,
+        input_files: list | None = None,
+    ) -> str:
+        """Async version of :meth:`_run_one` (tools awaited/offloaded)."""
+        from time import perf_counter
+
+        start = ToolExecutionStartEvent(
+            tool_call_id=call.id, tool_name=call.name, args=dict(call.args)
+        )
+        self.events.emit(AgentEvents.TOOL_EXECUTION_START, start)
+
+        executed = perf_counter()
+        tool = next((t for t in tools if getattr(t, "name", None) == start.tool_name), None)
+        if tool is None:
+            log_warning(
+                f"agent={self.name} unknown tool={start.tool_name} "
+                f"available={[getattr(t, 'name', '?') for t in tools]}"
+            )
+            metrics.record_tool(start.tool_name, perf_counter() - executed, is_error=True)
+            end = ToolExecutionEndEvent(
+                tool_call_id=call.id,
+                tool_name=start.tool_name,
+                result=f"Unknown tool: {start.tool_name}",
+                is_error=True,
+            )
+            messages.append(AgentMessage(role="tool", content=end.result, tool_name=start.tool_name, tool_call_id=call.id))
+            self.events.emit(AgentEvents.TOOL_EXECUTION_END, end)
+            return end.result
+
+        try:
+            result = await arun_tool(tool, start.args, ctx, media_bag, input_files=input_files)
+        except Exception as e:
+            metrics.record_tool(start.tool_name, perf_counter() - executed, is_error=True)
+            end = ToolExecutionEndEvent(
+                tool_call_id=call.id, tool_name=start.tool_name, result=str(e), is_error=True
+            )
+            self.events.emit(AgentEvents.TOOL_EXECUTION_END, end)
+            raise
+        metrics.record_tool(start.tool_name, perf_counter() - executed, is_error=False)
+        end = ToolExecutionEndEvent(
+            tool_call_id=call.id, tool_name=start.tool_name, result=result, is_error=False
+        )
+        messages.append(
+            AgentMessage(role="tool", content=result, tool_name=start.tool_name, tool_call_id=call.id)
+        )
+        self.events.emit(AgentEvents.TOOL_EXECUTION_END, end)
+        return result
+
     @classmethod
     def from_spec(cls, spec: AgentSpec) -> MyAgent:
         """Build from the engine-neutral ``AgentSpec``."""
@@ -339,6 +483,37 @@ class MyAgent:
         started = perf_counter()
         try:
             text, metrics = self._execute(input, ctx, media_bag)
+        except Exception:
+            log_error(
+                f"agent={self.name} failed after "
+                f"{(perf_counter() - started) * 1000:.0f}ms",
+                exc_info=True,
+            )
+            raise
+        return AgentTurn(
+            content=text,
+            images=media_bag["images"] or None,
+            videos=media_bag["videos"] or None,
+            audio=media_bag["audios"] or None,
+            files=media_bag["files"] or None,
+            metrics=metrics.to_dict(),
+        )
+
+    async def arun(self, input: AgentInput) -> AgentTurn:
+        """Async version of :meth:`run` (provider + tools awaited)."""
+        from time import perf_counter
+
+        run_input = input.run_input or Input(
+            input=input.text or "",
+            images=list(input.images or []),
+            audios=list(input.audio or []),
+            files=list(input.files or []),
+        )
+        ctx = StateContext(input.session_state or {}, input.user_id, run_input)
+        media_bag = new_media_bag()
+        started = perf_counter()
+        try:
+            text, metrics = await self._aexecute(input, ctx, media_bag)
         except Exception:
             log_error(
                 f"agent={self.name} failed after "

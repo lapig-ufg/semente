@@ -16,8 +16,14 @@ prompts sobrescritos ──        subagentes, ferramentas, BD, TTS, geo
 
 ## O pipeline de turno (o Harness)
 
+`Harness.arun(...)` é o pipeline canônico e `Harness.run(...)` é sua fachada
+síncrona (usada pelo Streamlit). Canais assíncronos e a API base aguardam
+`arun`; fronteiras bloqueantes (SQLAlchemy, conversão geo, TTS, ferramentas
+apenas síncronas) são desviadas internamente com `asyncio.to_thread`.
+
 O `Harness` (`semente/core/harness.py`) é dono de um turno do usuário de ponta a
-ponta. Todo canal (Streamlit, WhatsApp) chama o mesmo `get_harness().run(...)`.
+ponta. Todo canal (Streamlit, WhatsApp) chama o mesmo pipeline
+`get_harness().run(...)` / `await get_harness().arun(...)`.
 
 ```
                       ┌─────────────────────────────┐
@@ -100,6 +106,32 @@ Fallback de modelo: um segundo `FallbackAgent`, agnóstico de engine, envolve o
 primário — qualquer exceção do primário dispara uma nova tentativa com o modelo
 de fallback.
 
+## Interfaces, canais e gates
+
+O código mantém três conceitos separados:
+
+- **Interfaces** (`semente/interfaces/`) — o *vocabulário*: contratos e schemas
+  que o modelo ou o orquestrador veem. Interfaces de ferramenta (MCP, function
+  calling nativo, SDKs), interfaces de agente (cartões e contratos JSON-RPC
+  A2A) e a API da harness (ciclo de sessão, streaming, snapshots de estado).
+- **Canais** (`semente/channels/`) — a *borda*: adaptadores de transporte que
+  normalizam o payload de uma plataforma (WhatsApp, Instagram, Discord,
+  webhooks, filas, sockets, terminal/IDE) em um único evento de entrada da
+  harness e formatam a resposta na saída. A harness nunca depende do payload
+  de uma plataforma.
+- **Gates** (`semente/gates/`) — a *governança* do loop: onde a harness pausa,
+  bloqueia ou transforma estado. Gates de permissão/HITL, política e segurança
+  (guardrails, prompt injection, DLP, allowlists de peers), qualidade/avaliação
+  e contexto/orçamento.
+
+Um turno atravessa na ordem: **canal → gate (entrada) → harness → gate
+(ação/saída) → canal**. Pastas reservadas mas ainda não implementadas carregam
+um marcador `soon`.
+
+Componentes são registrados como instâncias (`build_app(channels=...,
+interfaces=..., gates=...)`); o manifesto e o `DomainSpec` apenas habilitam ou
+desabilitam seus nomes.
+
 ## Mapa de pacotes
 
 | Pacote | Responsabilidade |
@@ -107,11 +139,12 @@ de fallback.
 | `semente/core/` | O pipeline de turno `Harness`; tipos livres de engine (`StepOutput`, `Session`, `SessionStore`) |
 | `semente/agents/` | Fábricas de agentes: `build_agent`, boas-vindas, mídia, feedback, persona, resumo |
 | `semente/backends/` | A **porta de engine**: contrato (`base.py`), registro e os backends `agno`, `adk`, `bare`; `toolkit.py` é a costura neutra de execução de ferramentas |
-| `semente/interfaces/` | Canais: webapp Streamlit (+ painel de depuração), roteador de webhook do WhatsApp |
+| `semente/interfaces/` | Contratos que o modelo/orquestrador vê: interface de agente A2A (`agents/a2a`), interface de ferramenta MCP (`tools/mcp`) e a API HTTP base sempre ativa (`harness/`) |
+| `semente/channels/` | Borda de transporte: WhatsApp (`messaging/`), Streamlit (`ui/`); outros adaptadores de mensageria e barramentos de eventos reservados |
+| `semente/gates/` | Governança do loop: guardrails de política (`policy/guardrails`); gates de orçamento, permissão e qualidade reservados |
 | `semente/configs/` | Fábrica de config de ambiente, carregador de prompts/i18n, assistente da primeira execução, logging |
 | `semente/domain/` | O ponto de customização: `DomainSpec`, domínio de demonstração |
 | `semente/hooks/` | Middleware de ferramentas (hooks) que acompanha o framework |
-| `semente/guardrails/` | A **interface plugável de guardrails de entrada**: contrato + cadeia (`base.py`), builtins universais (`builtin.py`); detectores específicos de país vão no domínio |
 | `semente/tools/` | Tipos nativos de mídia/ferramentas, decorador `@tool`, `Calculator`, ferramentas do framework (onboarding, persona, feedback, shim de TTS, versão) |
 | `semente/database/` | Sessão/registros SQLAlchemy + modelos (usuários, feedback, sessões) |
 | `semente/schemas/` | Schemas de estado Pydantic (persona, avaliação da interação, linhas de fine-tuning) |
@@ -119,7 +152,7 @@ de fallback.
 | `semente/knowledge/` | Fábrica de base de conhecimento neutra quanto à engine e ferramenta de busca |
 | `semente/skills.py` | Carregador SKILL.md neutro quanto à engine (`load_skills`) com três ferramentas de acesso |
 | `semente/cli/` | O comando `semente`: `init`, `config`, `status`, `launch` |
-| `semente/build.py` | `build_app(manifest)` — o ponto de entrada programático |
+| `semente/build.py` | `build_app(manifest, channels=, interfaces=, gates=)` — o ponto de entrada programático |
 
 ## A porta de engine
 
@@ -162,15 +195,18 @@ a variável de ambiente `SEMENTE_ENGINE` → padrão `agno`. Veja
 | Opções em nível de app | `semente.yaml` — veja [Referência do Manifesto](/pt/guide/manifest) |
 | Validação por ferramenta | middleware `@tool(tool_hooks=[...])` — veja `semente/hooks/tool_hooks.py` |
 | A engine de LLM | implemente `EngineBackend` em `semente/backends/<name>/` e registre-o — veja [Engines](/pt/guide/engines) |
-| Um novo canal | implemente um webhook/webapp que chame `get_harness().run()` e monte-o em `semente/build.py` — veja [Canais](/pt/guide/channels) |
+| Um novo canal | herde de `Channel` e passe para `build_app(channels=[...])` — veja [Canais](/pt/guide/channels) |
+| Uma nova interface | herde de `Interface` e passe para `build_app(interfaces=[...])` — veja [Interfaces](/pt/guide/interfaces) |
+| Um novo gate | herde de `Gate` e passe para `build_app(gates=[...])` — veja [Gates](/pt/guide/gates) |
 
 ## Pontos de entrada
 
 | Superfície | O quê | Observações |
 |---|---|---|
 | CLI `semente` | `init`, `config`, `status`, `launch` | `launch streamlit` para a interface de chat de desenvolvimento; `launch --demo` para o agente de demonstração embutido |
-| `build_app(manifest_path)` | App ASGI FastAPI | Monta o webhook do WhatsApp quando `channels` inclui `whatsapp`; execute com `python main.py` |
-| `get_harness(manifest_path)` | O pipeline ativo | O que os canais chamam; o `manifest_path` é resolvido a partir do argumento, de `SEMENTE_MANIFEST` e depois de `./semente.yaml` |
+| `build_app(manifest_path, channels=, interfaces=, gates=)` | App ASGI FastAPI | Monta os componentes habilitados pelo manifesto/DomainSpec; execute com `python main.py` |
+| `get_harness(manifest_path, gates=)` | O pipeline em cache | O que os canais chamam; o `manifest_path` é resolvido a partir do argumento, de `SEMENTE_MANIFEST` e depois de `./semente.yaml` |
+| `build_harness(manifest_path, gates=)` | Um pipeline novo | Igual ao `get_harness`, mas nunca lê/escreve o cache do processo |
 
 ## Observabilidade
 

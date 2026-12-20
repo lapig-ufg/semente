@@ -107,7 +107,11 @@ semente channel whatsapp              # status + the enable/disable hints
 |---|---|
 | `streamlit` | Local web chat (dev-friendly UI with debug panel) |
 | `whatsapp` | WhatsApp webhook channel (assembled by `build_app`; run via `main.py`) |
-| `a2a` | Agent2Agent JSON-RPC channel + Agent Card (assembled by `build_app`; run via `main.py`) |
+
+`interfaces` and `gates` are enabled in the manifest directly
+(`interfaces: [a2a]`, `gates: [my-gate]`); they are registered in code with
+`build_app(interfaces=[...], gates=[...])`. A2A is an interface now, not a
+channel.
 
 ## `semente mcp`
 
@@ -170,5 +174,5 @@ set. Non-interactive contexts (Docker, CI) get a warning listing what is
 missing instead of prompts.
 
 `semente launch whatsapp` explains that WhatsApp is a webhook channel — it
-runs via `python main.py` (FastAPI), not a launcher. Future interfaces
+runs via `python main.py` (FastAPI), not a launcher. Future channels
 (Instagram, ...) will appear here.

@@ -203,6 +203,70 @@ def run_tool(
     return text
 
 
+async def arun_tool(
+    tool,
+    args: dict,
+    ctx,
+    media_bag: dict,
+    input_files: list | None = None,
+    run_input: Input | None = None,
+) -> str:
+    """Async tool execution.
+
+    Sync tools are offloaded with ``to_thread`` (preserving hook semantics).
+    Coroutine tools are awaited; with hooks, a hook that returns the
+    ``function_call`` coroutine is awaited too.
+    """
+    import asyncio
+
+    from semente.async_utils import maybe_await
+
+    func = unwrap(tool)
+    if not inspect.iscoroutinefunction(func):
+        return await asyncio.to_thread(
+            run_tool, tool, args, ctx, media_bag, input_files, run_input
+        )
+
+    sig = inspect.signature(func)
+    has_run_context = "run_context" in sig.parameters
+    wants_files = "files" in sig.parameters
+    wants_run_input = "run_input" in sig.parameters
+    effective_input = run_input if run_input is not None else getattr(ctx, "input", None)
+    hooks = getattr(tool, "tool_hooks", None) or []
+    chain = build_hook_chain(func, hooks, has_run_context)
+
+    logged_args = args
+    if wants_files:
+        files = list(input_files) if input_files is not None else list(
+            getattr(effective_input, "files", None) or []
+        )
+        args = {**args, "files": files}
+    if wants_run_input:
+        args = {**args, "run_input": effective_input or Input()}
+
+    name = getattr(tool, "name", None) or getattr(func, "__name__", "tool")
+    started = perf_counter()
+    if is_enabled():
+        log_debug(f"tool={name} start args={short(logged_args)} hooks={len(hooks)}")
+    try:
+        result = await maybe_await(chain(args, ctx))
+    except Exception as error:
+        log_error(
+            f"tool={name} failed after {(perf_counter() - started) * 1000:.0f}ms "
+            f"args={short(logged_args)} error={type(error).__name__}: {error}"
+        )
+        raise
+    text = result_to_str(result, media_bag)
+    if is_enabled():
+        log_debug(
+            f"tool={name} ok in {(perf_counter() - started) * 1000:.0f}ms "
+            f"result={short(text)} "
+            f"media=img:{len(media_bag['images'])},aud:{len(media_bag['audios'])},"
+            f"file:{len(media_bag['files'])}"
+        )
+    return text
+
+
 def tool_schema(tool) -> dict:
     """OpenAI-style function schema (name/description/parameters) for one tool."""
     if isinstance(tool, Tool):

@@ -155,7 +155,7 @@ def build_agent(domain_spec: DomainSpec, manifest: Any = None):
         manifest: Optional :class:`semente.manifest.Manifest` for model/engine override.
 
     Returns:
-        A backend ``Agent`` (port protocol) ready to be wired into the workflow.
+        A backend ``Agent`` (port protocol) ready to be wired into the app.
     """
     agent_config = get_agent_config(domain_spec.agent_config)
 

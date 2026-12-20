@@ -29,6 +29,9 @@ domain_spec = DomainSpec(
 | `instructions` | `Callable \| None` | Domain-specific dynamic instructions. When `None`, a generic builder (persona + context blocks + `instructions_default`) is used. |
 | `agent_config` | `str` | Key into `prompts/agents.yml` selecting the agent's metadata/instructions. Defaults to `single_agent`. |
 | `guardrails` | `list` | Optional pluggable input guardrails — redact sensitive spans or block the turn. See [Guardrails](guardrails.md). |
+| `channels` | `list` | Names of registered channels (`build_app(channels=[...])`) this app enables. Empty = no restriction. |
+| `interfaces` | `list` | Names of registered interfaces (`build_app(interfaces=[...])`) this app enables. Empty = no restriction. |
+| `gates` | `list` | Names of registered gates (`build_app(gates=[...])`) this app enables. Empty = no restriction. See [Gates](gates.md). |
 
 ## Dynamic tools and instructions
 

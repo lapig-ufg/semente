@@ -1,0 +1,4 @@
+NOT IMPLEMENTED YET (marker: soon).
+
+Quality / eval gates: schema validation, grounding and confidence checks, and
+regression evals that must pass before a task is closed or a reply shipped.

@@ -1,9 +1,8 @@
-"""Harness — the single-object pipeline that replaces the workflow engine.
+"""Harness — the single-object pipeline for one conversation turn.
 
-One object owns the whole conversation turn: ``run()`` is a thin sequencer
-and each unique stage of the old workflow is a private method whose return
-value is passed explicitly to the next call (no ``StepInput`` thread-local
-registry, no step-name lookups).
+``Harness.arun()`` is the canonical async pipeline; ``Harness.run()`` is the
+sync facade used by Streamlit (and legacy callers). Each stage is a private
+method whose return value is passed explicitly to the next call.
 
 Pipeline (feature toggles from the manifest ``features`` in parentheses):
 
@@ -14,7 +13,7 @@ Pipeline (feature toggles from the manifest ``features`` in parentheses):
                            (first-contact) + profile gate
     ├─ True:  _run_welcoming_agent
     └─ False: _summarize_conversation (summarization)
-              _process_feedback      (interaction_assessment; returns whether a
+              _process_feedback      (interaction-assessment; returns whether a
                                        remediation cycle is open: frustration
                                        detected and the user did not change
                                        the topic)
@@ -29,37 +28,35 @@ Pipeline (feature toggles from the manifest ``features`` in parentheses):
 
 The DPO feedback works in two turns. On frustration (turn n) the rejected
 half is registered right away (NegativeFeedback: ``prompt`` + ``rejected``,
-``chosen`` empty, ``approved`` unset) and
-``assessment.pending`` carries the record id plus the replacement answer
-after the agent runs — and ``cycle_start``, the index where the cycle began.
-On the next turn, if the user evaluates the new answer positively, the
-stored row is completed with ``chosen`` (approved); on a negative evaluation
-the row is kept as a failed remediation (not for training). Either way the
-pending is marked closed and the cycle's history (up to 3 runs, from the
-moment the frustration was noticed) is written onto the row when the turn
-ends.
+``chosen`` empty, ``approved`` unset) and ``assessment.pending`` carries the
+record id plus the replacement answer after the agent runs — and
+``cycle_start``, the index where the cycle began. On the next turn, if the
+user evaluates the new answer positively, the stored row is completed with
+``chosen`` (approved); on a negative evaluation the row is kept as a failed
+remediation (not for training). Either way the pending is marked closed and
+the cycle's history is written onto the row when the turn ends.
 
 Media/summary/feedback/persona agents are imported lazily *inside* the
 methods: their modules build agents at import time, so they must only be
 imported after the language/prompts dir has been applied (``get_harness``).
-
-External interface:
-    Harness  -- the harness object the channels call.
-    get_harness     -- manifest + domain + prompts loading, cached singleton.
 """
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 import json
 import re
 from pathlib import Path
 from typing import Any, Optional
 
+from semente.async_utils import arun_agent, maybe_await, run_sync
 from semente.backends.base import AgentInput
+from semente.components import select_enabled, with_builtins
 from semente.configs.prompts import set_prompts_dir
 from semente.core.types import Session, SessionStore, StepOutput
-from semente.guardrails.base import GuardrailChain, GuardrailContext, GuardrailResult
+from semente.gates.base import GateChain, GatePhase, GateResult
+from semente.gates.policy.guardrails.base import GuardrailChain, GuardrailContext, GuardrailResult
 from semente.logging import (
     bind_run,
     log_debug,
@@ -334,6 +331,10 @@ class Harness:
         guardrails: The :class:`GuardrailChain` composed from the domain's
             ``DomainSpec.guardrails`` — one chain re-used by the pipeline, the
             channels (door redaction/masking), and the persistence sanitization.
+        gates: Optional :class:`GateChain` of registered gates, already
+            filtered by the enable/disable layers.
+        domain_spec: The loaded ``DomainSpec`` (kept for component
+            enable/disable resolution by ``build_app``).
     """
 
     def __init__(
@@ -343,6 +344,8 @@ class Harness:
         manifest: Manifest,
         store: Optional[SessionStore] = None,
         guardrails: Optional["GuardrailChain"] = None,
+        gates: Optional["GateChain"] = None,
+        domain_spec: Any = None,
     ):
         self.agent = agent
         self.welcoming_agent = welcoming_agent
@@ -351,6 +354,8 @@ class Harness:
         self.base_dir = manifest.source_dir or Path.cwd()
         self.store = store
         self.guardrails = guardrails or GuardrailChain([])
+        self.gates = gates or GateChain([])
+        self.domain_spec = domain_spec
 
     # ------------------------------------------------------------------
     # Public entry points
@@ -402,8 +407,41 @@ class Harness:
         session_state: Optional[dict] = None,
         stream: bool = False,
         channel: Optional[str] = None,
+        run_id: Optional[str] = None,
     ) -> StepOutput:
-        """Run one full conversation turn.
+        """Synchronous facade over :meth:`arun` (Streamlit/legacy callers)."""
+        return run_sync(
+            self.arun(
+                user_id=user_id,
+                session_id=session_id,
+                input=input,
+                images=images,
+                videos=videos,
+                audio=audio,
+                files=files,
+                session_state=session_state,
+                stream=stream,
+                channel=channel,
+                run_id=run_id,
+            )
+        )
+
+    async def arun(
+        self,
+        *,
+        user_id: str,
+        session_id: str,
+        input: Any = None,
+        images: Optional[list] = None,
+        videos: Optional[list] = None,
+        audio: Optional[list] = None,
+        files: Optional[list] = None,
+        session_state: Optional[dict] = None,
+        stream: bool = False,
+        channel: Optional[str] = None,
+        run_id: Optional[str] = None,
+    ) -> StepOutput:
+        """Run one full conversation turn (async pipeline).
 
         Args:
             user_id / session_id: Persistence coordinates.
@@ -413,6 +451,8 @@ class Harness:
             stream: Kept for interface compatibility; runs synchronously.
             channel: Optional channel label (``streamlit``, ``whatsapp``, …)
                 shown in every log line of this turn.
+            run_id: Optional caller-supplied run id (the logs use it too); a
+                short UUID is generated when omitted.
 
         Returns:
             The final :class:`StepOutput` (content, media, metrics).
@@ -423,20 +463,35 @@ class Harness:
         if stream:
             log_debug("Harness.run(stream=True): running synchronously.")
 
+        turn_id = run_id or uuid4().hex[:8]
         started = perf_counter()
-        with bind_run(uuid4().hex[:8], channel):
+        with bind_run(turn_id, channel):
             log_info(
                 f"turn start user={_short_id(user_id)} session={_short_id(session_id)} "
                 f"{_input_shape(input, images, videos, audio, files)} "
                 f"{self._feature_flags()}"
             )
             try:
-                session: Session = self._load_session(user_id, session_id, session_state)
+                session: Session = await asyncio.to_thread(
+                    self._load_session, user_id, session_id, session_state
+                )
 
-                user_text, run_input = self._input_preprocessing(
+                user_text, run_input = await self._input_preprocessing(
                     input, images, audio, files, videos
                 )
 
+                gate_block: Optional[GateResult] = None
+                if self.gates.enabled:
+                    gate_result = self._run_input_gates(user_text, session, channel)
+                    user_text = gate_result.text
+                    run_input.input = user_text
+                    if gate_result.blocked:
+                        gate_block = gate_result
+
+                guardrail_block: Optional[GuardrailResult] = None
+                if gate_block is None and self.features.get("guardrails", True):
+                    user_text, guardrail_block = self._run_input_guardrails(user_text, session)
+                    run_input.input = user_text
         if guardrail_block is not None:
             final = StepOutput(content=guardrail_block.response or "")
         elif self._needs_onboarding(session.session_state, user_id):
@@ -465,22 +520,33 @@ class Harness:
                 session.session_state, user_id, record=not cycle_turn,
             )
 
-                if guardrail_block is not None:
+                if gate_block is not None:
+                    final = StepOutput(content=gate_block.response or "")
+                    log_info("turn routed to gate refusal")
+                elif guardrail_block is not None:
                     final = StepOutput(content=guardrail_block.response or "")
                     log_info(
                         "turn routed to guardrail refusal "
                         f"(removed={','.join(guardrail_block.removed) or 'unknown'})"
                     )
-                elif self._needs_onboarding(session.session_state, user_id):
+                elif await asyncio.to_thread(
+                    self._needs_onboarding, session.session_state, user_id
+                ):
                     log_info("turn routed to welcoming agent (onboarding)")
-                    final = self._run_welcoming_agent(session, user_text, run_input)
+                    final = await maybe_await(
+                        self._run_welcoming_agent(session, user_text, run_input)
+                    )
                 else:
                     needs_remediation = False
                     if self.features.get("summarization", True):
-                        self._summarize_conversation(session, user_text, session.session_state)
+                        await maybe_await(
+                            self._summarize_conversation(session, user_text, session.session_state)
+                        )
                     if self._interaction_assessment_enabled():
-                        needs_remediation = self._process_feedback(
-                            session, user_text, session.session_state
+                        needs_remediation = await maybe_await(
+                            self._process_feedback(
+                                session, user_text, session.session_state
+                            )
                         )
                     log_debug(
                         f"turn routed to main agent remediation={needs_remediation} "
@@ -500,9 +566,11 @@ class Harness:
                     cycle_turn = needs_remediation or (
                         assessment is not None and assessment.pending is not None
                     )
-                    routed = self._run_single_agent(
-                        agent_input, run_input,
-                        session.session_state, user_id, record=not cycle_turn,
+                    routed = await maybe_await(
+                        self._run_single_agent(
+                            agent_input, run_input,
+                            session.session_state, user_id, record=not cycle_turn,
+                        )
                     )
 
                     # The plain new answer (before the apology) is what completes
@@ -518,16 +586,19 @@ class Harness:
                         )
 
                     if needs_remediation:
-                        routed = self._generate_apology(routed)
+                        routed = await maybe_await(self._generate_apology(routed))
 
                     final = routed
 
-                final = self._finalize_output(final, user_id)
+                final = await maybe_await(self._finalize_output(final, user_id))
+                if self.gates.enabled:
+                    final = self._run_output_gates(final, session, channel)
                 # The input bundle is run-scoped; never persist it (or the raw pasted
                 # GeoJSON) in the history/state.
                 session.session_state.pop("geo_input_context", None)
-                self._persist_session(session, user_text, final)
-                self._finalize_pending_history(session)
+                await asyncio.to_thread(self._persist_session, session, user_text, final)
+                await asyncio.to_thread(self._finalize_pending_history, session)
+                final.run_id = turn_id
                 log_info(
                     f"turn done in {(perf_counter() - started) * 1000:.0f}ms "
                     f"content={len(final.content or '')}c "
@@ -574,6 +645,10 @@ class Harness:
             if loaded is not None:
                 return loaded.get("session_state", {})
         return {}
+
+    async def aget_session_state(self, user_id: Optional[str] = None, session_id: str = "") -> dict:
+        """Async version of :meth:`get_session_state` (DB in a thread)."""
+        return await asyncio.to_thread(self.get_session_state, user_id=user_id, session_id=session_id)
 
     # ------------------------------------------------------------------
     # Session lifecycle
@@ -635,7 +710,7 @@ class Harness:
     # ------------------------------------------------------------------
 
     @stage("input_preprocessing")
-    def _input_preprocessing(
+    async def _input_preprocessing(
         self,
         input: Any,
         images: Optional[list],
@@ -684,7 +759,9 @@ class Harness:
 
             started = perf_counter()
             try:
-                turn = image_description_agent.run(AgentInput(text="", images=images))
+                turn = await arun_agent(
+                    image_description_agent, AgentInput(text="", images=images)
+                )
                 # Redacted HERE, not in the guardrail stage: the
                 # transcription/description is what gets persisted in the run
                 # history, which is stored. Redacting only in the next stage
@@ -708,7 +785,9 @@ class Harness:
 
             started = perf_counter()
             try:
-                turn = audio_transcription_agent.run(AgentInput(text="", audio=audio))
+                turn = await arun_agent(
+                    audio_transcription_agent, AgentInput(text="", audio=audio)
+                )
                 # Same reason as the image description: redact before persisting.
                 transcription = self._run_media_guardrails(turn.content or "", "audio")
                 log_debug(
@@ -733,7 +812,9 @@ class Harness:
 
         if files:
             log_debug("Converting geo file to GeoJSON...")
-            converted, errors, non_geo_files = _convert_geo_files(files)
+            converted, errors, non_geo_files = await asyncio.to_thread(
+                _convert_geo_files, files
+            )
             geo_candidates.extend(converted)
 
         geo = geo_candidates[0] if geo_candidates else None
@@ -828,6 +909,62 @@ class Harness:
         else:
             log_info(f"guardrails[pipeline]: {len(self._chain.guardrails)} guard(s) ran — clean")
         return result.text, None
+
+    # ------------------------------------------------------------------
+    # Gate chain
+    # ------------------------------------------------------------------
+
+    @stage("run_input_gates")
+    def _run_input_gates(
+        self, user_text: str, session: Session, channel: Optional[str]
+    ) -> GateResult:
+        """Run the INPUT gates before guardrails; return the chain decision."""
+        result = self.gates.run(
+            GatePhase.INPUT,
+            user_text,
+            session_state=session.session_state,
+            user_id=session.user_id,
+            channel=channel,
+        )
+        if result.blocked:
+            log_info("gates[input]: blocked the turn — agent skipped")
+        elif result.text != user_text:
+            log_info(f"gates[input]: rewrote text ({len(user_text)}c -> {len(result.text)}c)")
+        else:
+            log_info(f"gates[input]: {len(self.gates.gates)} gate(s) ran — clean")
+        return result
+
+    @stage("run_output_gates")
+    def _run_output_gates(
+        self, response: StepOutput, session: Session, channel: Optional[str]
+    ) -> StepOutput:
+        """Run the OUTPUT gates on the assembled reply, before persistence."""
+        original = response.content or ""
+        result = self.gates.run(
+            GatePhase.OUTPUT,
+            original,
+            session_state=session.session_state,
+            user_id=session.user_id,
+            channel=channel,
+        )
+        if result.blocked:
+            response.content = result.response or ""
+            response.images = []
+            response.videos = []
+            response.audio = []
+            response.files = []
+            log_info("gates[output]: blocked the reply — media cleared")
+            return response
+        if result.text != original:
+            response.content = result.text
+            # The audio was synthesized from the un-gated text; do not deliver it.
+            if response.audio:
+                log_warning("gates[output]: text rewritten — generated audio cleared")
+                response.audio = []
+            log_info(f"gates[output]: rewrote reply ({len(original)}c -> {len(result.text)}c)")
+        else:
+            log_info(f"gates[output]: {len(self.gates.gates)} gate(s) ran — clean")
+        return response
 
     def _run_media_guardrails(self, text: str, label: str) -> str:
         """Guardrail redaction on media-derived text (transcription/description).
@@ -1057,7 +1194,7 @@ class Harness:
     # ------------------------------------------------------------------
 
     @stage("run_welcoming_agent")
-    def _run_welcoming_agent(
+    async def _run_welcoming_agent(
         self,
         session: Session,
         user_text: str,
@@ -1074,7 +1211,7 @@ class Harness:
             f"terms_accepted={bool(state.get('terms_accepted'))} "
             f"persona_complete={is_persona_complete(state.get('user_persona') or {})}"
         )
-        return self._invoke_agent(
+        return await self._invoke_agent(
             self.welcoming_agent,
             self._build_agent_input(
                 session, user_text, session.session_state, run_input=run_input
@@ -1109,7 +1246,7 @@ class Harness:
         return output
 
     @stage("summarize_conversation")
-    def _summarize_conversation(
+    async def _summarize_conversation(
         self, session: Session, user_text: str, state: dict
     ) -> None:
         """Maintain the rolling conversation summary in session state.
@@ -1152,8 +1289,8 @@ class Harness:
             summary_input += f"[Last Iteration]\nUser: {user_text}\n"
 
         try:
-            turn = summary_agent.run(
-                AgentInput(text=summary_input, session_state=state)
+            turn = await arun_agent(
+                summary_agent, AgentInput(text=summary_input, session_state=state)
             )
         except Exception as exc:
             log_error(f"_summarize_conversation: agent failed: {exc}", exc_info=True)
@@ -1180,7 +1317,7 @@ class Harness:
         state["conversation_summary"] = summary_state.summary or ""
 
     def _interaction_assessment_enabled(self) -> bool:
-        """The interaction_assessment gate: bool or {enable, window_size}."""
+        """The interaction-assessment gate: bool or {enable, window_size}."""
         value = self.features.get("interaction-assessment", True)
         if hasattr(value, "enable"):
             return value.enable
@@ -1189,7 +1326,7 @@ class Harness:
         return bool(value)
 
     @stage("process_feedback")
-    def _process_feedback(
+    async def _process_feedback(
         self, session: Session, user_text: str, state: dict
     ) -> bool:
         """Run the feedback loop: satisfaction, persistence, persona.
@@ -1202,13 +1339,13 @@ class Harness:
         user is frustrated **and** did not change the topic) — the caller
         then injects the retry instruction and runs the apology step.
         """
-        self._evaluate_satisfaction(session, user_text)
-        needs_remediation = self._persist_feedback(session)
-        self._manage_persona(session, user_text, state)
+        await self._evaluate_satisfaction(session, user_text)
+        needs_remediation = await asyncio.to_thread(self._persist_feedback, session)
+        await self._manage_persona(session, user_text, state)
         return needs_remediation
 
     @stage("evaluate_satisfaction")
-    def _evaluate_satisfaction(
+    async def _evaluate_satisfaction(
         self, session: Session, user_text: str
     ) -> None:
         """Run the satisfaction agent and store the result on the session.
@@ -1245,11 +1382,12 @@ class Harness:
                 evaluator_msg += f"Last workflow response: {last_workflow_response}\n\n"
             evaluator_msg += f"Current user message: {user_text}\n"
 
-            turn = satisfaction_evaluation_agent.run(
+            turn = await arun_agent(
+                satisfaction_evaluation_agent,
                 AgentInput(
                     text=evaluator_msg,
                     session_state={"pending_feedback": has_pending},
-                )
+                ),
             )
             if turn and turn.structured:
                 effectiveness = turn.structured
@@ -1310,8 +1448,8 @@ class Harness:
         from semente.database.models import NegativeFeedback, PositiveFeedback
         from semente.database.session import SessionLocal, engine
 
-        # The legacy feedback tools used to create the feedback tables via
-        # create_all; after their removal the harness owns table creation.
+        # The harness owns feedback-table creation (the old tools did it via
+        # create_all before they were removed).
         NegativeFeedback.metadata.create_all(bind=engine)
 
         state = session.session_state
@@ -1485,7 +1623,7 @@ class Harness:
             db_session.close()
 
     @stage("manage_persona")
-    def _manage_persona(self, session: Session, user_text: str, state: dict) -> None:
+    async def _manage_persona(self, session: Session, user_text: str, state: dict) -> None:
         """Conditionally run the persona manager agent and apply updates.
 
         Runs the persona manager only when the user is not frustrated
@@ -1531,11 +1669,12 @@ class Harness:
 
         try:
             if assessment.satisfaction.level >= 3:
-                turn = persona_manager_agent.run(
+                turn = await arun_agent(
+                    persona_manager_agent,
                     AgentInput(
                         text=user_text,
                         session_state={"interaction_assessment": assessment.model_dump()},
-                    )
+                    ),
                 )
                 if turn and turn.structured:
                     # Parse the PersonaUpdate from the agent's response
@@ -1667,7 +1806,7 @@ class Harness:
         return raw.replace("<input>", "").replace("</input>", "").strip()
 
     @stage("run_single_agent")
-    def _run_single_agent(
+    async def _run_single_agent(
         self,
         agent_input: str,
         run_input: Input,
@@ -1682,7 +1821,7 @@ class Harness:
                 f"{getattr(self.agent, 'name', 'agent')}"
             )
 
-        return self._invoke_agent(
+        return await self._invoke_agent(
             self.agent,
             agent_input,
             run_input,
@@ -1692,7 +1831,7 @@ class Harness:
         )
 
     @stage("invoke_agent")
-    def _invoke_agent(
+    async def _invoke_agent(
         self,
         agent: Any,
         text: str,
@@ -1719,7 +1858,8 @@ class Harness:
             f"file:{len(run_input.files or [])}"
         )
         try:
-            turn = agent.run(
+            turn = await arun_agent(
+                agent,
                 AgentInput(
                     text=text,
                     images=run_input.images or None,
@@ -1728,7 +1868,7 @@ class Harness:
                     run_input=run_input,
                     session_state=state,
                     user_id=user_id,
-                )
+                ),
             )
 
             feedback_config = self.features.get("interaction-assessment", {})
@@ -1817,7 +1957,7 @@ class Harness:
         )
         
     @stage("generate_apology")
-    def _generate_apology(self, routed: StepOutput) -> StepOutput:
+    async def _generate_apology(self, routed: StepOutput) -> StepOutput:
         """Wrap the new answer with an apology + evaluation request.
 
         Runs the remediation agent on the plain new answer. The agent's
@@ -1839,7 +1979,7 @@ class Harness:
             return routed
 
         try:
-            turn = remediation_agent.run(AgentInput(text=base))
+            turn = await arun_agent(remediation_agent, AgentInput(text=base))
             raw = (turn.content or "").split("[PAUSE]")
             apology = raw[0].strip()
             evaluation = raw[2].strip() if len(raw) > 2 else ""
@@ -1875,7 +2015,7 @@ class Harness:
     # ------------------------------------------------------------------
 
     @stage("finalize_output")
-    def _finalize_output(self, response: StepOutput, user_id: str) -> StepOutput:
+    async def _finalize_output(self, response: StepOutput, user_id: str) -> StepOutput:
         """Handle the response's voice output: transcribe it back to text and
         regenerate the synthesized speech.
 
@@ -1887,7 +2027,7 @@ class Harness:
         if response.audio:
             from time import perf_counter
 
-            from semente.services.audio.tts import generate_speech
+            from semente.services.audio.tts import agenerate_speech
 
             started = perf_counter()
             transcripts = [a.transcript or "" for a in response.audio]
@@ -1896,7 +2036,7 @@ class Harness:
             for transcript in transcripts:
                 if not transcript.strip():
                     continue
-                speech = generate_speech(text=transcript, user_id=user_id)
+                speech = await agenerate_speech(text=transcript, user_id=user_id)
                 if speech is None:
                     log_warning(
                         f"tts returned no audio for transcript={len(transcript)}c"
@@ -1985,25 +2125,30 @@ def _domain_summary(domain_spec: Any) -> str:
     else:
         tool_part = "tools=0"
     guardrails = getattr(domain_spec, "guardrails", None) or []
+    gates = getattr(domain_spec, "gates", None) or []
     skills = getattr(domain_spec, "skills", None)
     knowledge = getattr(domain_spec, "knowledge", None)
     return (
-        f"{tool_part} guardrails={len(guardrails)} "
+        f"{tool_part} guardrails={len(guardrails)} gates={len(gates)} "
         f"skills={'yes' if skills is not None else 'no'} "
         f"knowledge={'yes' if knowledge is not None else 'no'}"
     )
 
 
-_harness_cache: Harness | None = None
+def build_harness(
+    manifest_path: str | None = None,
+    *,
+    gates: list | None = None,
+) -> Harness:
+    """Build a fresh Harness (manifest + domain + agents + gates).
 
+    Unlike :func:`get_harness`, this never reads or writes the process cache;
+    use it when the gates differ from the default app harness (for example
+    ``build_app(gates=[...])``).
 
-def get_harness(manifest_path: str | None = None) -> Harness:
-    """Load manifest + domain, apply language, build the agents, cache."""
-    global _harness_cache
-    if _harness_cache is not None:
-        log_debug("harness cache hit")
-        return _harness_cache
-
+    ``gates`` are gate instances (or zero-argument classes); they are filtered
+    by the manifest ``gates:`` list and ``DomainSpec.gates``.
+    """
     import os
     from time import perf_counter
 
@@ -2038,7 +2183,7 @@ def get_harness(manifest_path: str | None = None) -> Harness:
     from semente.agents.build_agent import build_agent
     from semente.agents.welcoming_agent import build_welcoming_agent
     from semente.database.session_store import store
-    from semente.guardrails import GuardrailChain, set_active_chain
+    from semente.gates.policy.guardrails import GuardrailChain, set_active_chain
 
     agent = build_agent(domain_spec, manifest)
     log_info(
@@ -2061,16 +2206,56 @@ def get_harness(manifest_path: str | None = None) -> Harness:
     )
     guardrails = GuardrailChain(domain_spec.guardrails)
     set_active_chain(guardrails)
-    _harness_cache = Harness(
+
+    registered_gates = with_builtins("gates", list(gates or []), manifest.gates)
+    enabled_gates = select_enabled(
+        kind="gates",
+        registered=[getattr(gate, "name", "") for gate in registered_gates],
+        manifest_names=manifest.gates,
+        domain_names=domain_spec.gates,
+    )
+    gate_chain = GateChain(
+        [gate for gate in registered_gates if getattr(gate, "name", "") in enabled_gates]
+    )
+    if not registered_gates and (manifest.gates or domain_spec.gates):
+        log_warning(
+            "gates enabled in manifest/domain but no instances registered; "
+            "pass gates=[...] to build_app or get_harness"
+        )
+
+    harness = Harness(
         agent=agent,
         welcoming_agent=welcoming_agent,
         manifest=manifest,
         store=store,
         guardrails=guardrails,
+        gates=gate_chain,
+        domain_spec=domain_spec,
     )
     log_info(
         f"init done in {(perf_counter() - started) * 1000:.0f}ms "
         f"store={'on' if store is not None else 'none'} "
-        f"guardrails={len(guardrails.guardrails)}"
+        f"guardrails={len(guardrails.guardrails)} "
+        f"gates={','.join(gate_chain.names) or 'none'}"
     )
+    return harness
+
+
+_harness_cache: Harness | None = None
+
+
+def get_harness(manifest_path: str | None = None, *, gates: list | None = None) -> Harness:
+    """Return the cached process harness, building it on first use.
+
+    Explicit ``gates`` bypass the cache and build a fresh harness, so an app
+    assembled with custom gates never inherits a cached no-gate harness.
+    """
+    global _harness_cache
+    if gates is not None:
+        log_debug("harness build: explicit gates (cache bypassed)")
+        return build_harness(manifest_path, gates=gates)
+    if _harness_cache is not None:
+        log_debug("harness cache hit")
+        return _harness_cache
+    _harness_cache = build_harness(manifest_path)
     return _harness_cache
