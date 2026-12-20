@@ -16,8 +16,14 @@ prompts sobrescritos ──        subagentes, ferramentas, BD, TTS, geo
 
 ## O pipeline de turno (o Harness)
 
+`Harness.arun(...)` é o pipeline canônico e `Harness.run(...)` é sua fachada
+síncrona (usada pelo Streamlit). Canais assíncronos e a API base aguardam
+`arun`; fronteiras bloqueantes (SQLAlchemy, conversão geo, TTS, ferramentas
+apenas síncronas) são desviadas internamente com `asyncio.to_thread`.
+
 O `Harness` (`semente/core/harness.py`) é dono de um turno do usuário de ponta a
-ponta. Todo canal (Streamlit, WhatsApp) chama o mesmo `get_harness().run(...)`.
+ponta. Todo canal (Streamlit, WhatsApp) chama o mesmo pipeline
+`get_harness().run(...)` / `await get_harness().arun(...)`.
 
 ```
                       ┌─────────────────────────────┐

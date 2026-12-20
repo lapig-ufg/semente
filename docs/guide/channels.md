@@ -155,7 +155,7 @@ conversation.
 ## Adding a channel
 
 A channel is an edge adapter: it mounts transport routes on the ASGI app and
-calls `harness.run(...)`. Implement the `Channel` contract and register the
+awaits `harness.arun(...)`. Implement the `Channel` contract and register the
 instance with `build_app`:
 
 ```python
@@ -167,8 +167,8 @@ class MyChannel(Channel):
 
     def mount(self, app, *, harness, manifest):
         @app.post("/my-channel")
-        def receive(payload: dict):
-            result = harness.run(
+        async def receive(payload: dict):
+            result = await harness.arun(
                 user_id=payload["user_id"],
                 session_id=payload["user_id"],
                 input=payload["message"],

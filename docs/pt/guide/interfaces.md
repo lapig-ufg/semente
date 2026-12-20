@@ -19,8 +19,8 @@ class MyInterface(Interface):
 
     def mount(self, app, *, harness, manifest):
         @app.post("/my-interface")
-        def receive(payload: dict):
-            result = harness.run(
+        async def receive(payload: dict):
+            result = await harness.arun(
                 user_id=payload["user_id"],
                 session_id=payload["user_id"],
                 input=payload["message"],
@@ -30,8 +30,8 @@ class MyInterface(Interface):
 ```
 
 `mount` recebe a harness já construída e o manifesto, exatamente como um canal.
-Os handlers precisam chamar `harness.run(...)` (o mesmo pipeline de qualquer
-outra superfície).
+Os handlers precisam chamar `await harness.arun(...)` (o mesmo pipeline de
+qualquer outra superfície).
 
 ## Registrar e habilitar
 

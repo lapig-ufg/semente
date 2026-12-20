@@ -16,8 +16,14 @@ override prompts    ──        sub-agents, tools, DB, TTS, geo
 
 ## The turn pipeline (the Harness)
 
+`Harness.arun(...)` is the canonical pipeline and `Harness.run(...)` is its
+synchronous facade (used by Streamlit). Async channels and the base API await
+`arun`; blocking boundaries (SQLAlchemy, geo conversion, TTS, sync-only tools)
+are offloaded internally with `asyncio.to_thread`.
+
 `Harness` (`semente/core/harness.py`) owns one user turn end-to-end. Every
-channel (Streamlit, WhatsApp) calls the same `get_harness().run(...)`.
+channel (Streamlit, WhatsApp) calls the same `get_harness().run(...)` /
+`await get_harness().arun(...)` pipeline.
 
 ```
                       ┌─────────────────────────────┐

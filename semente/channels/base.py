@@ -3,8 +3,8 @@
 A channel owns one transport edge (HTTP webhook, queue, socket, local UI
 adapter) and turns external events into harness turns. It is the only place
 that knows a platform payload; request handlers call
-``harness.run(user_id=..., session_id=..., input=..., channel=self.type)`` and
-format the reply.
+``await harness.arun(user_id=..., session_id=..., input=..., channel=self.type)``
+and format the reply.
 
 Registering one::
 
@@ -15,8 +15,8 @@ Registering one::
 
         def mount(self, app, *, harness, manifest):
             @app.post("/my-channel")
-            def receive(payload: dict):
-                result = harness.run(
+            async def receive(payload: dict):
+                result = await harness.arun(
                     user_id=payload["user_id"],
                     session_id=payload["user_id"],
                     input=payload["message"],

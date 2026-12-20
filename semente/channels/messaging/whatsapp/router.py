@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 
 from semente.logging import log_debug, log_error, log_info, log_warning, short
 
+from semente.async_utils import arun_harness
 from semente.channels.messaging.whatsapp.security import validate_webhook_signature
 from semente.channels.messaging.whatsapp.helpers import (
     WhatsAppConfig,
@@ -380,7 +381,7 @@ def attach_routes(
                 f"media={ {k: len(v) for k, v in media_kwargs.items()} }"
             )
             try:
-                response = await asyncio.to_thread(entity.run, input=final_text, **run_kwargs)
+                response = await arun_harness(entity, input=final_text, **run_kwargs)
             finally:
                 typing_task.cancel()
             log_debug(

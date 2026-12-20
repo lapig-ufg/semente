@@ -28,7 +28,13 @@ class FakeHarness:
             raise RuntimeError("boom")
         return self.output or StepOutput(content="ok", run_id=kwargs["run_id"])
 
+    async def arun(self, **kwargs):
+        return self.run(**kwargs)
+
     def get_session_state(self, user_id=None, session_id=""):
+        return self.state
+
+    async def aget_session_state(self, user_id=None, session_id=""):
         return self.state
 
 

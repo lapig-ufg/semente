@@ -26,6 +26,9 @@ class FakeHarness:
         self.calls.append(kwargs)
         return SimpleNamespace(content=f"echo: {kwargs['input']}")
 
+    async def arun(self, **kwargs):
+        return self.run(**kwargs)
+
 
 @pytest.fixture
 def remote(monkeypatch):

@@ -10,8 +10,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
-from starlette.concurrency import run_in_threadpool
-
+from semente.async_utils import arun_harness
 from semente.interfaces.base import Interface
 from semente.logging import log_debug, log_error, log_info, log_warning, short
 
@@ -180,8 +179,8 @@ class A2A(Interface):
         identity = f"a2a:{context_id}"
         log_debug(f"a2a message context={context_id} text={short(text)}")
         try:
-            output = await run_in_threadpool(
-                self.agent.run,
+            output = await arun_harness(
+                self.agent,
                 user_id=identity,
                 session_id=identity,
                 input=text,

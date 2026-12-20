@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import inspect
 import json
 import logging
 import time
@@ -117,6 +118,24 @@ def stage(name: str) -> Callable:
     """
 
     def decorator(fn: Callable) -> Callable:
+        if inspect.iscoroutinefunction(fn):
+
+            @functools.wraps(fn)
+            async def async_wrapper(*args, **kwargs):
+                started = time.perf_counter()
+                if _logger.isEnabledFor(logging.DEBUG):
+                    log_debug(f"stage={name} start")
+                try:
+                    result = await fn(*args, **kwargs)
+                except Exception:
+                    log_error(f"stage={name} failed after {_elapsed(started)}", exc_info=True)
+                    raise
+                if _logger.isEnabledFor(logging.DEBUG):
+                    log_debug(f"stage={name} ok in {_elapsed(started)}")
+                return result
+
+            return async_wrapper
+
         @functools.wraps(fn)
         def wrapper(*args, **kwargs):
             started = time.perf_counter()

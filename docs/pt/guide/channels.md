@@ -156,7 +156,7 @@ conversa.
 ## Adicionando um canal
 
 Um canal é um adaptador de borda: monta rotas de transporte no app ASGI e
-chama `harness.run(...)`. Implemente o contrato `Channel` e registre a
+aguarda `harness.arun(...)`. Implemente o contrato `Channel` e registre a
 instância com `build_app`:
 
 ```python
@@ -168,8 +168,8 @@ class MyChannel(Channel):
 
     def mount(self, app, *, harness, manifest):
         @app.post("/my-channel")
-        def receive(payload: dict):
-            result = harness.run(
+        async def receive(payload: dict):
+            result = await harness.arun(
                 user_id=payload["user_id"],
                 session_id=payload["user_id"],
                 input=payload["message"],

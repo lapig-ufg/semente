@@ -177,6 +177,60 @@ class GeminiProvider(Provider):
             )
         return result
 
+    async def agenerate(
+        self,
+        system: str,
+        message: str | None = None,
+        model_id: str | None = None,
+        tools: list[Tool] | None = None,
+        history: list | None = None,
+        media: list[dict] | None = None,
+    ) -> GenerateResult:
+        from google.genai.types import Content, GenerateContentConfig, Part, Tool as GenaiTool
+
+        model = model_id or self.default_model
+        config = GenerateContentConfig(system_instruction=system) if system else None
+        if tools:
+            declarations = [_function_declaration(t) for t in tools]
+            config = config or GenerateContentConfig()
+            config.tools = [GenaiTool(function_declarations=declarations)]
+
+        contents: list = list(history or [])
+        if message is not None or media:
+            parts: list = [Part(text=message)] if message is not None else []
+            parts.extend(_media_parts(media))
+            contents.append(Content(role="user", parts=parts))
+
+        if is_enabled():
+            log_debug(
+                f"provider=gemini model={model} request contents={len(contents)} "
+                f"tools={len(tools or [])} media={len(media or [])} "
+                f"system={len(system or '')}c"
+            )
+        started = perf_counter()
+        try:
+            resp = await self._client.aio.models.generate_content(
+                model=model,
+                contents=contents,
+                config=config,
+            )
+        except Exception as error:
+            log_error(
+                f"provider=gemini model={model} request failed after "
+                f"{(perf_counter() - started) * 1000:.0f}ms "
+                f"contents={len(contents)} error={type(error).__name__}: {error}"
+            )
+            raise
+        result = _parse_response(resp)
+        if is_enabled():
+            log_debug(
+                f"provider=gemini model={model} response in "
+                f"{(perf_counter() - started) * 1000:.0f}ms "
+                f"text={len(result.text)}c calls={[c.name for c in result.tool_calls]} "
+                f"usage={result.usage or {}}"
+            )
+        return result
+
     def user_turn(self, message: str, media: list[dict] | None = None) -> Content:
         from google.genai.types import Content, Part
 

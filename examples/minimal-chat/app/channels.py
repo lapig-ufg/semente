@@ -43,9 +43,9 @@ class SimpleChannel(Channel):
         router = APIRouter(prefix=self.prefix, tags=self.tags)
 
         @router.post("/run", response_model=RunResponse)
-        def run(payload: RunRequest) -> RunResponse:
+        async def run(payload: RunRequest) -> RunResponse:
             session_id = payload.session_id or payload.user_id
-            result = harness.run(
+            result = await harness.arun(
                 user_id=payload.user_id,
                 session_id=session_id,
                 input=payload.message,
@@ -58,13 +58,13 @@ class SimpleChannel(Channel):
             )
 
         @router.get("/session/{user_id}")
-        def session(user_id: str, session_id: str | None = None):
+        async def session(user_id: str, session_id: str | None = None):
             sid = session_id or user_id
             return jsonable_encoder(
                 {
                     "user_id": user_id,
                     "session_id": sid,
-                    "state": harness.get_session_state(user_id=user_id, session_id=sid),
+                    "state": await harness.aget_session_state(user_id=user_id, session_id=sid),
                 }
             )
 

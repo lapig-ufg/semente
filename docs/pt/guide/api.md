@@ -43,8 +43,8 @@ curl http://localhost:3000/v1/health
 
 ## `POST /v1/runs`
 
-Executa um turno síncrono da harness. Retorna `201 Created` quando o turno
-termina.
+Executa um turno da harness (a resposta HTTP aguarda a conclusão). Retorna
+`201 Created` quando o turno termina.
 
 ```json
 {

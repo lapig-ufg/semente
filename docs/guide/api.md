@@ -42,7 +42,8 @@ curl http://localhost:3000/v1/health
 
 ## `POST /v1/runs`
 
-Run one synchronous harness turn. Returns `201 Created` when the run completes.
+Run one harness turn (the HTTP response waits for completion). Returns
+`201 Created` when the run completes.
 
 ```json
 {

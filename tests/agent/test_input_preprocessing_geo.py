@@ -4,6 +4,7 @@ Tests for the Harness input pre-processing geospatial-file handling
 
     .venv/bin/python -m pytest tests/agent/test_input_preprocessing_geo.py -v
 """
+import asyncio
 import json
 import os
 import tempfile
@@ -15,6 +16,10 @@ from shapely.geometry import Polygon
 from semente.core.harness import Harness
 from semente.manifest import Manifest
 from semente.tools.types import File, GeoInput, Input
+
+
+def _preprocess(**kwargs):
+    return asyncio.run(_agent()._input_preprocessing(**kwargs))
 
 
 def _agent() -> Harness:
@@ -44,7 +49,7 @@ def _zipped_shapefile_bytes() -> bytes:
 
 
 def test_geo_file_builds_geo_input_and_marker():
-    user_text, run_input = _agent()._input_preprocessing(
+    user_text, run_input = _preprocess(
         input="I want to register my property",
         images=None,
         audio=None,
@@ -65,7 +70,7 @@ def test_geo_file_builds_geo_input_and_marker():
 
 
 def test_invalid_geo_file_appends_error_note_and_no_geo():
-    user_text, run_input = _agent()._input_preprocessing(
+    user_text, run_input = _preprocess(
         input="Here is the file",
         images=None,
         audio=None,
@@ -78,7 +83,7 @@ def test_invalid_geo_file_appends_error_note_and_no_geo():
 
 def test_non_geo_file_is_kept_in_input_files():
     document = File(content=b"%PDF-1.4 ...", name="document.pdf")
-    user_text, run_input = _agent()._input_preprocessing(
+    user_text, run_input = _preprocess(
         input="Hello",
         images=None,
         audio=None,
@@ -91,7 +96,7 @@ def test_non_geo_file_is_kept_in_input_files():
 
 
 def test_zip_without_filename_is_detected_by_magic_bytes():
-    user_text, run_input = _agent()._input_preprocessing(
+    user_text, run_input = _preprocess(
         input="",
         images=None,
         audio=None,
@@ -104,7 +109,7 @@ def test_zip_without_filename_is_detected_by_magic_bytes():
 
 
 def test_text_passes_through_untouched():
-    user_text, run_input = _agent()._input_preprocessing(
+    user_text, run_input = _preprocess(
         input="Hello, how are you?",
         images=None,
         audio=None,
@@ -117,7 +122,7 @@ def test_text_passes_through_untouched():
 
 
 def test_shp_outside_archive_returns_user_facing_error():
-    user_text, run_input = _agent()._input_preprocessing(
+    user_text, run_input = _preprocess(
         input="Here is the shapefile",
         images=None,
         audio=None,
@@ -144,7 +149,7 @@ def test_pasted_geojson_is_removed_and_replaced_by_marker():
         ],
     }
     text = f"Register this area: {json.dumps(geojson)}"
-    user_text, run_input = _agent()._input_preprocessing(
+    user_text, run_input = _preprocess(
         input=text,
         images=None,
         audio=None,

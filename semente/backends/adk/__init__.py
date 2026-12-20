@@ -27,6 +27,7 @@ import re
 from time import perf_counter
 from typing import Any
 
+from semente.async_utils import maybe_await
 from semente.backends.base import Agent, AgentInput, AgentSpec, AgentTurn, EngineBackend
 from semente.backends.toolkit import (
     StateContext,
@@ -329,6 +330,148 @@ class AdkAgentAdapter:
         # Sync ADK's (possibly tool-mutated) state back into Semente's dict.
         try:
             updated = _sync(
+                session_service.get_session(
+                    app_name=self.app_name,
+                    user_id=input.user_id or "default",
+                    session_id=session.id,
+                )
+            )
+            if updated is not None and getattr(updated, "state", None):
+                state.clear()
+                state.update({k: v for k, v in updated.state.items() if not k.startswith(("temp:",))})
+        except Exception:
+            log_warning(
+                f"agent={self.name} adk state sync failed; keeping pre-run state",
+                exc_info=True,
+            )
+
+        structured = None
+        if self.spec.output_schema and final_text:
+            try:
+                structured = json.loads(final_text)
+            except json.JSONDecodeError:
+                structured = None
+
+        log_info(
+            f"agent={self.name} done in {(perf_counter() - started) * 1000:.0f}ms "
+            f"events={events} content={len(final_text)}c "
+            f"structured={'yes' if structured is not None else 'no'} "
+            f"media=img:{len(media_bag['images'])},aud:{len(media_bag['audios'])}"
+        )
+
+        return AgentTurn(
+            content=final_text,
+            structured=structured,
+            images=media_bag["images"] or None,
+            videos=media_bag["videos"] or None,
+            audio=media_bag["audios"] or None,
+            files=media_bag["files"] or None,
+        )
+
+    async def arun(self, input: AgentInput) -> AgentTurn:
+        """Async version of :meth:`run` (ADK ``Runner.run_async``)."""
+        from google.adk.agents import LlmAgent
+        from google.adk.runners import Runner
+        from google.adk.sessions import InMemorySessionService
+        from google.genai import types
+
+        state = input.session_state if input.session_state is not None else {}
+        media_bag = new_media_bag()
+        run_input = input.run_input or Input(
+            input=input.text or "",
+            images=list(input.images or []),
+            audios=list(input.audio or []),
+            files=list(input.files or []),
+        )
+
+        instruction = self.spec.instructions
+        if not callable(instruction):
+            instruction = lambda ctx: str(instruction)  # noqa: E731
+
+        def instruction_provider(ctx):
+            text = instruction(_ToolContextAdapter(ctx, run_input))
+            if self.spec.knowledge is not None:
+                from semente.knowledge import SEARCH_KNOWLEDGE_INSTRUCTIONS
+
+                text += (
+                    "\n\n<knowledge_base>\n"
+                    + SEARCH_KNOWLEDGE_INSTRUCTIONS
+                    + "\n</knowledge_base>"
+                )
+            return text
+
+        model = self.model
+        tools = self._resolve_tools(
+            state,
+            media_bag,
+            input_files=list(input.files or []),
+            run_input=run_input,
+        )
+        if self.spec.knowledge is not None:
+            from semente.knowledge import build_search_tool
+
+            tools.append(
+                _adapt_tool(build_search_tool(self.spec.knowledge), media_bag, run_input=run_input)
+            )
+
+        log_info(
+            f"agent={self.name} start engine=adk model={model} "
+            f"input={len(input.text or '')}c tools={len(tools)} "
+            f"media=img:{len(input.images or [])},aud:{len(input.audio or [])},"
+            f"file:{len(input.files or [])}"
+        )
+
+        agent = LlmAgent(
+            model=model,
+            name=_sanitize_name(self.spec.name),
+            instruction=instruction_provider,
+            tools=tools,
+            output_schema=self.spec.output_schema,
+        )
+
+        session_service = InMemorySessionService()
+        session = await maybe_await(
+            session_service.create_session(
+                app_name=self.app_name,
+                user_id=input.user_id or "default",
+                state=dict(state),
+            )
+        )
+        runner = Runner(agent=agent, app_name=self.app_name, session_service=session_service)
+
+        parts = [types.Part(text=input.text)] if input.text else []
+        for img in input.images or []:
+            part = _media_part(img, "image/png")
+            if part:
+                parts.append(part)
+        for aud in input.audio or []:
+            part = _media_part(aud, "audio/wav")
+            if part:
+                parts.append(part)
+        content = types.Content(role="user", parts=parts or [types.Part(text="")])
+
+        final_text = ""
+        events = 0
+        started = perf_counter()
+        try:
+            async for event in runner.run_async(
+                user_id=input.user_id or "default",
+                session_id=session.id,
+                new_message=content,
+            ):
+                events += 1
+                if event.is_final_response() and event.content and event.content.parts:
+                    final_text = "".join(p.text for p in event.content.parts if p.text)
+        except Exception:
+            log_error(
+                f"agent={self.name} failed after "
+                f"{(perf_counter() - started) * 1000:.0f}ms model={model}",
+                exc_info=True,
+            )
+            raise
+
+        try:
+            updated = await maybe_await(
                 session_service.get_session(
                     app_name=self.app_name,
                     user_id=input.user_id or "default",

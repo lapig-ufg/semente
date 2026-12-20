@@ -23,6 +23,9 @@ class FakeHarness:
             raise RuntimeError("boom")
         return SimpleNamespace(content=f"echo: {kwargs['input']}")
 
+    async def arun(self, **kwargs):
+        return self.run(**kwargs)
+
 
 def _client(harness=None, **kwargs) -> tuple[TestClient, FakeHarness]:
     harness = harness or FakeHarness()

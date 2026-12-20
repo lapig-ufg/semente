@@ -32,7 +32,7 @@ uv venv .venv && source .venv/bin/activate   # install: uv pip install -e ".[dev
 
 ## Entry points
 
-- `semente.core.harness.Harness` owns a full user turn; every channel calls `get_harness().run(...)`. Agent construction: `semente/agents/build_agent.py`; programmatic app assembly: `semente/build.py` (`build_app(manifest, channels=, interfaces=, gates=)` → FastAPI ASGI).
+- `semente.core.harness.Harness` owns a full user turn; every async channel awaits `get_harness().arun(...)` (Streamlit uses the sync `run()` facade). Agent construction: `semente/agents/build_agent.py`; programmatic app assembly: `semente/build.py` (`build_app(manifest, channels=, interfaces=, gates=)` → FastAPI ASGI).
 - `semente` CLI (`semente/cli/`): `init`, `feature <name> --enable|--disable`, `channel <name> --enable|--disable`, `provider`, `status`, `launch streamlit|whatsapp [--demo]`. Toggling edits the manifest only; API keys go to `.env` via `provider key`.
 
 ## Docs site

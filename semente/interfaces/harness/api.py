@@ -3,7 +3,7 @@
 Routes:
 
 * ``GET  /v1/health`` — liveness + app/API version.
-* ``POST /v1/runs`` — run one synchronous harness turn.
+* ``POST /v1/runs`` — run one harness turn.
 * ``GET  /v1/users/{user_id}/session_state`` — persisted session state.
 
 The API is always mounted by :func:`semente.build.build_app`; it is not a
@@ -22,6 +22,7 @@ from fastapi import APIRouter, Depends, Header
 from fastapi.encoders import jsonable_encoder
 
 from semente import __version__
+from semente.async_utils import aget_session_state, arun_harness
 from semente.interfaces.base import Interface
 from semente.interfaces.harness.errors import APIError, install_error_handlers
 from semente.interfaces.harness.media import decode_media, encode_media
@@ -94,12 +95,12 @@ class HarnessAPI(Interface):
             dependencies=auth,
             summary="Create a run",
             description=(
-                "Run one synchronous harness turn. Media is base64-encoded in the "
+                "Run one harness turn. Media is base64-encoded in the "
                 "body; the response carries the same id used in the logs."
             ),
             responses=_RUN_RESPONSES,
         )
-        def create_run(payload: RunRequest) -> RunResponse:
+        async def create_run(payload: RunRequest) -> RunResponse:
             session_id = payload.session_id or payload.user_id
             run_id = uuid4().hex
 
@@ -112,7 +113,8 @@ class HarnessAPI(Interface):
                 raise APIError(422, "validation_error", str(exc)) from exc
 
             try:
-                output = harness.run(
+                output = await arun_harness(
+                    harness,
                     user_id=payload.user_id,
                     session_id=session_id,
                     input=payload.message,
@@ -156,13 +158,13 @@ class HarnessAPI(Interface):
             ),
             responses=_SESSION_RESPONSES,
         )
-        def get_session_state(
+        async def get_session_state(
             user_id: str,
             session_id: str | None = None,
         ) -> SessionStateResponse:
             sid = session_id or user_id
             try:
-                state = harness.get_session_state(user_id=user_id, session_id=sid)
+                state = await aget_session_state(harness, user_id=user_id, session_id=sid)
             except Exception as exc:
                 log_error("base API: session_state failed", exc_info=True)
                 raise APIError(500, "internal_error", "Could not read the session state.") from exc

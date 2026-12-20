@@ -136,10 +136,14 @@ scope.
 13. **Runs share their log id with the API.** `StepOutput.run_id` /
     `Harness.run(run_id=...)` carry the id; `/runs` generates it and returns
     it as `id`.
+14. **The pipeline is async-first.** `Harness.arun` is canonical;
+    `Harness.run` is the sync facade used by Streamlit. WhatsApp, A2A and the
+    base API await `arun`. Engine adapters expose `run`/`arun` pairs;
+    `to_thread` is reserved for DB, geo, TTS and sync-only tools/agents.
 
 ## Verification (current)
 
-- `pytest`: **434 passed, 9 failed, 1 skipped** — the 9 failures are the
+- `pytest`: **441 passed, 9 failed, 1 skipped** — the 9 failures are the
   pre-existing `tests/agent/test_feedback_dpo_flow.py` ones. The stale
   `test_cli_channel::test_catalog` now passes (A2A left the channel catalog).
 - `scripts/check_domain_purity.sh`: pass.
@@ -241,6 +245,21 @@ scope.
   assertion in `tests/test_build.py`.
 - Added `docs/guide/api.md` (EN + PT), sidebar entries, and updated the
   architecture/interfaces/manifest docs.
+
+### 2026-12-20 — async pipeline
+
+- Added `semente/async_utils.py` (`run_sync`, `maybe_await`, `arun_agent`,
+  `arun_harness`, `aget_session_state`).
+- `Harness.arun` is now the canonical pipeline; `Harness.run` is the sync
+  facade (Streamlit). `aget_session_state` added.
+- Engine port gained async methods: Agno `agent.arun`, ADK `run_async`, bare
+  `MyAgent.arun` + provider `agenerate`, `FallbackAgent.arun`, toolkit
+  `arun_tool`, TTS `agenerate_speech`.
+- WhatsApp, A2A and the base API await the async harness; the channel-level
+  `to_thread`/`run_in_threadpool` calls are gone.
+- Blocking DB/geo/TTS/sync-only tools use `asyncio.to_thread`.
+- Added `tests/test_async.py` (parity, facade, fallback, bare async) and made
+  the API/A2A fakes async; updated input-preprocessing and feedback tests.
 
 ## Before merge
 
