@@ -35,6 +35,14 @@ make room for app-defined surfaces.
 Turn order: **channel → gate (input) → harness → gate (action/output) →
 channel**.
 
+## Working rules
+
+- **`examples/minimal-chat` is the single reference implementation.** Every
+  major component (channel, interface, gate) gets **exactly one** example
+  there — added after the framework tests pass — so it can be verified
+  manually end-to-end. No second example app, no multiple variants per
+  component.
+
 ## Layout (current)
 
 ```

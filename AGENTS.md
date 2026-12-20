@@ -18,6 +18,7 @@ uv venv .venv && source .venv/bin/activate   # install: uv pip install -e ".[dev
 ## Architecture rules (enforced, not just convention)
 
 - **Domains must be engine-free.** Any `agno` import in `domain/` or `examples/` fails `check_domain_purity.sh`. All engine-specific code lives in `semente/backends/<engine>/`.
+- **`examples/minimal-chat` is the single reference app.** Every major component (channel, interface, gate) gets **exactly one** example there — after the framework tests pass — for manual end-to-end verification. No parallel examples or multiple variants per component.
 - **Tools cross engines through `semente/backends/toolkit.py`** (hooks, context, media bag, schema). Write tools once with the `@tool` decorator; `tests/test_parity.py` pins the agno path and the shared seam to identical schema/output/media.
 - Engine selection: manifest `engine` field → `SEMENTE_ENGINE` env → `agno` default (`semente/backends/registry.py`).
 
