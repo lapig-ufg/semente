@@ -77,6 +77,7 @@ from semente.schemas.user_persona import (
 )
 from semente.schemas.workflow_state import WorkflowState
 from semente.services.session_migration import migrate_session_state
+from semente.tools.types import File, Video
 from semente.tools.types import File, GeoInput, Input
 
 # ---------------------------------------------------------------------------
@@ -350,6 +351,7 @@ class Harness:
         self.welcoming_agent = welcoming_agent
         self.name = manifest.name
         self.features = manifest.features or {}
+        self.base_dir = manifest.source_dir or Path.cwd()
         self.store = store
         self.guardrails = guardrails or GuardrailChain([])
         self.gates = gates or GateChain([])
@@ -490,6 +492,33 @@ class Harness:
                 if gate_block is None and self.features.get("guardrails", True):
                     user_text, guardrail_block = self._run_input_guardrails(user_text, session)
                     run_input.input = user_text
+        if guardrail_block is not None:
+            final = StepOutput(content=guardrail_block.response or "")
+        elif self._needs_onboarding(session.session_state, user_id):
+            final = self._run_welcoming_agent(session, user_text, images, audio)
+            # terminou a identificação neste turno → manda o tutorial
+            if not self._needs_onboarding(session.session_state, user_id):
+                final = self._attach_onboarding_video(final, session.session_state)
+        else:
+            needs_remediation = False
+            if self.features.get("summarization", True):
+                self._summarize_conversation(session, user_text, session.session_state)
+            if self._interaction_assessment_enabled():
+                needs_remediation = self._process_feedback(session, user_text, session.session_state)
+            agent_input = self._build_agent_input(
+                session, user_text, session.session_state, needs_remediation
+            )
+            # Cycle turns (the frustration turn + the turn evaluating the
+            # remediation) and onboarding are never recorded as clean SFT
+            # trajectories.
+            assessment = session.interaction_assessment
+            cycle_turn = needs_remediation or (
+                assessment is not None and assessment.pending is not None
+            )
+            routed = self._run_single_agent(
+                agent_input, images, audio, geo_files,
+                session.session_state, user_id, record=not cycle_turn,
+            )
 
                 if gate_block is not None:
                     final = StepOutput(content=gate_block.response or "")
@@ -589,6 +618,11 @@ class Harness:
     def _feature_flags(self) -> str:
         """Effective feature toggles for the turn-start log."""
 
+            # users onboarded before this feature get the video once
+            if (self.features.get("onboarding-video") or {}).get("send-to-existing"):
+                routed = self._attach_onboarding_video(routed, session.session_state)
+
+            final = routed
         def flag(key: str, default: bool = True) -> str:
             value = self.features.get(key, default)
             if hasattr(value, "enable"):
@@ -1188,6 +1222,29 @@ class Harness:
             record=False,
         )
 
+    def _attach_onboarding_video(self, output: StepOutput, state: dict) -> StepOutput:
+        """Attach the onboarding tutorial video once per user.
+
+        Driven by ``features.onboarding-video.file`` (relative to the app
+        root). A missing file only logs a warning: onboarding never breaks
+        because of the video.
+        """
+        cfg = self.features.get("onboarding-video")
+        if not cfg or state.get("onboarding_video_sent"):
+            return output
+
+        path = Path(cfg["file"])
+        if not path.is_absolute():
+            path = Path(self.base_dir) / path
+        if not path.is_file():
+            log_warning(f"onboarding-video: file not found ({path})")
+            return output
+
+        video = Video(content=path.read_bytes(), mime_type="video/mp4")
+        output.videos = (output.videos or []) + [video]
+        state["onboarding_video_sent"] = True
+        return output
+
     @stage("summarize_conversation")
     async def _summarize_conversation(
         self, session: Session, user_text: str, state: dict
@@ -1258,7 +1315,7 @@ class Harness:
         # dynamic instructions can read it (wrapped in <conversation_summary>
         # tags).
         state["conversation_summary"] = summary_state.summary or ""
-        
+
     def _interaction_assessment_enabled(self) -> bool:
         """The interaction-assessment gate: bool or {enable, window_size}."""
         value = self.features.get("interaction-assessment", True)
@@ -1835,7 +1892,7 @@ class Harness:
                     "tools": [],
                     "messages": []
                 }
-                
+
                 if hasattr(turn, "tools") and turn.tools:
                     for tool in turn.tools:
                         turn_record["tools"].append({
@@ -1843,7 +1900,7 @@ class Harness:
                             "tool_args": getattr(tool, "tool_args", {}),
                             "result": getattr(tool, "result", None)
                         })
-                        
+
                 if hasattr(turn, "messages") and turn.messages:
                     for msg in turn.messages:
                         msg_dict = {
@@ -1853,12 +1910,14 @@ class Harness:
                         if hasattr(msg, "tool_calls") and msg.tool_calls:
                             msg_dict["tool_calls"] = msg.tool_calls
                         turn_record["messages"].append(msg_dict)
-                
+
                 recent_runs = state.get("recent_agent_runs", [])
                 recent_runs.append(turn_record)
-                
+
                 if len(recent_runs) > window_size:
                     recent_runs = recent_runs[-window_size:]
+
+                state["recent_agent_runs"] = recent_runs
                     log_debug(
                         f"recent_agent_runs window trimmed to {window_size}"
                     )

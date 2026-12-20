@@ -8,7 +8,7 @@ The public API below is the stable surface domains import from. Domains never
 import the underlying agent engine (Agno) directly — see `docs/architecture/index.md`.
 """
 
-__version__ = "0.0.1"
+__version__ = "0.2.0"
 
 from semente.channels import Channel
 from semente.context import Context
