@@ -48,18 +48,25 @@ channel**.
 ```
 semente/
 ├── interfaces/                 # contracts / vocabulary
+│   ├── base.py                 # Interface contract (mount)
 │   ├── agents/a2a/             # implemented — A2A server + Agent Card
 │   ├── tools/mcp/              # implemented — remote A2A agent as one MCP tool
 │   └── harness/                # soon — session API, streaming, snapshots
 ├── channels/                   # I/O edge
+│   ├── base.py                 # Channel contract (mount)
 │   ├── messaging/whatsapp/     # implemented
 │   ├── ui/streamlit/           # implemented — dev chat + debug panel
 │   └── events/                 # soon — queues, webhooks, sockets, terminal
 └── gates/                      # governance
+    ├── base.py                 # Gate contract + GateChain + phases
     ├── policy/guardrails/      # implemented — pluggable PII redaction/blocking
     ├── permission/             # soon — HITL approvals
     ├── quality/                # soon — schema/grounding/evals
     └── budget/                 # soon — turns/tokens/cost/sandbox
+
+examples/minimal-chat/app/
+├── channels.py                 # SimpleChannel: POST /simple/run + GET /simple/session/{id}
+└── gates.py                    # MaxLengthGate
 ```
 
 Only the **major concept folders** are scaffolded. Specific adapters
@@ -95,37 +102,46 @@ scope.
    when there is a use case. Placeholder folders have no `__init__.py`.
 4. **Tests mirror the packages** (`tests/interfaces`, `tests/channels`,
    `tests/gates/policy`).
-5. **Manifest/CLI vocabulary is unchanged in this phase.** `manifest.channels`
-   is still the flat list and still carries `a2a`; `semente channel` /
-   `semente launch` behave exactly as before. The code moved, the contract did
-   not — splitting the manifest and the CLI is the next phase (see below).
+5. **The manifest vocabulary is split.** `channels:`, `interfaces:` and
+   `gates:` are independent enable/disable lists. `a2a` is migrated from
+   `channels` to `interfaces` on load (with a warning); `semente channel` no
+   longer lists it.
 6. The MCP stdio server stays callable as `semente mcp`; only its import path
    changed.
+7. **Components are registered in code, enabled by name.** `build_app` takes
+   `channels=[...]`, `interfaces=[...]`, `gates=[...]`; the manifest and
+   `DomainSpec.{channels,interfaces,gates}` only select names. Empty = no
+   restriction for that layer; when both layers list names, the component must
+   be in both (intersection). Registered-but-disabled is inert.
+8. **Gates run at `INPUT` and `OUTPUT`.** Input runs before guardrails and may
+   block/rewrite; output runs after reply assembly/TTS and before persistence,
+   clearing media on block and audio on rewrite. Tool/permission gates are a
+   later phase.
+9. **Contracts are ABCs** (`Channel`, `Interface`, `Gate`); built-ins
+   (`Whatsapp`, `A2A`) implement them. `build_app` rejects non-instances and
+   objects that don't implement the contract.
 
-## Verification (after restructure)
+## Verification (current)
 
-- `pytest`: **391 passed, 10 failed, 1 skipped** — identical to the baseline
-  taken at branch start. The 10 failures are pre-existing on `develop`:
-  9 in `tests/agent/test_feedback_dpo_flow.py` and the stale
-  `tests/test_cli_channel.py::test_catalog` (expects the pre-A2A catalog).
+- `pytest`: **416 passed, 9 failed, 1 skipped** — the 9 failures are the
+  pre-existing `tests/agent/test_feedback_dpo_flow.py` ones. The stale
+  `test_cli_channel::test_catalog` now passes (A2A left the channel catalog).
 - `scripts/check_domain_purity.sh`: pass.
 - `scripts/check_backends.sh`: pass (agno/adk/bare).
-- Import smoke: new channel/interface/gate paths + `semente.guardrails` shim.
+- Real build smoke (`examples/minimal-chat`, dummy key): `build_app` mounted
+  `/simple/run` and `/simple/session/{user_id}`, with `gates=max-length`.
 
 ## Next steps
 
-1. **Split the manifest vocabulary** — `channels:` vs `interfaces:` (or one
-   map with `kind:`), with a migration for existing manifests that list
-   `a2a` under `channels`. Update `semente channel` (A2A is no longer a
-   channel) and `semente launch` naming.
-2. **Registry instead of `if` ladders** — one `Channel` contract
-   (raw payload → normalized harness input) and one `Interface` contract;
-   `build_app`/CLI read a registry (manifest `module:attr` + built-ins), so an
-   app can add a surface without editing framework code.
-3. **Gate contract and hook points** — input / tool-action / output hooks in
-   the harness; eventually move the onboarding/terms gate out of `Harness`.
+1. **Tool/permission gates** — fire a gate from the tool-execution seam
+   (`backends/toolkit.py`) so HITL approvals can block a destructive call.
+2. **Optional import-string registration** — let the manifest name a
+   `module:attr` factory for components not passed in code (today components
+   must be registered by `build_app`).
+3. **Launcher channels** — decide whether Streamlit adopts the `Channel`
+   contract (it remains a `semente launch` script for now).
 4. Implement the reserved categories when they have a use case (event bus,
-   permission gate, quality/budget gates).
+   quality/budget gates).
 5. Drop the `semente.guardrails` shim after a deprecation window.
 
 ## Change log
@@ -155,12 +171,30 @@ scope.
   `channels/events`, `gates/permission`, `gates/quality`, `gates/budget`.
 - Updated the layout and decisions here; no API changes.
 
+### 2026-12-20 — component contracts + registration
+
+- Added `semente/channels/base.py`, `semente/interfaces/base.py`,
+  `semente/gates/base.py` (`Gate`, `GateChain`, `GatePhase`, `GateContext`,
+  `GateResult`).
+- `build_app(manifest_path, channels=..., interfaces=..., gates=...)` registers
+  instances; the `if "whatsapp"/"a2a"` ladder is gone.
+- `Whatsapp` implements `Channel`; `A2A` implements `Interface`; both bind the
+  harness at mount time.
+- `Manifest` gained `interfaces:`/`gates:` and migrates legacy `a2a` entries
+  from `channels`; `DomainSpec` gained name-only `channels`/`interfaces`/
+  `gates` toggles. Selection lives in `semente/components.py`.
+- `Harness` runs `INPUT`/`OUTPUT` gates; `build_harness()` is the uncached
+  factory and `get_harness(gates=...)` bypasses the cache when gates are given.
+- Added the single minimal-chat example: `app/channels.py` (two routes) and
+  `app/gates.py` (`MaxLengthGate`), wired in `main.py`.
+- Split `channels:`/`interfaces:` in the CLI catalog and docs (EN + PT),
+  added `docs/guide/{gates,interfaces}.md` and the sidebar entries.
+
 ## Before merge
 
 - [ ] Delete this file.
-- [ ] Decide what to do with the 10 pre-existing test failures (fix here or confirm they land separately).
+- [ ] Decide what to do with the 9 pre-existing feedback-DPO test failures (fix here or confirm they land separately).
+- [ ] Manual minimal-chat pass: `python main.py`, then `POST /simple/run` (short + long message) and `GET /simple/session/{user_id}`.
 - [ ] `.venv/bin/python -m pytest` shows no *new* failures.
 - [ ] `scripts/check_backends.sh` and `scripts/check_domain_purity.sh` pass.
-- [ ] Docs: package maps and channel/guardrail paths (done); add CLI/manifest
-      changes if phase 2 lands here.
 - [ ] Remove the guardrails shim? Only if a deprecation plan replaces it.

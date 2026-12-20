@@ -62,9 +62,11 @@ class Manifest:
     prompts_dir: str | None = None
     engine: str | None = None  # None -> SEMENTE_ENGINE env var -> "agno"
     channels: list[str] = field(default_factory=lambda: ["streamlit"])
+    interfaces: list[str] = field(default_factory=list)
+    gates: list[str] = field(default_factory=list)
     features: dict[str, Any] = field(default_factory=dict)
     models: dict[str, Any] = field(default_factory=dict)
-    # Optional Agent Card details for the ``a2a`` channel: ``description``,
+    # Optional Agent Card details for the ``a2a`` interface: ``description``,
     # ``version`` and ``skills`` (list of {id, name, description, tags, examples}).
     a2a: dict[str, Any] = field(default_factory=dict)
     # Directory the manifest was loaded from (not serialized); used to resolve
@@ -137,13 +139,27 @@ class Manifest:
                 features_data["terms-acceptance"] = TermsConfig(**terms_val)
             else:
                 features_data["terms-acceptance"] = TermsConfig(enable=bool(terms_val))
+        # Component enable/disable lists. ``a2a`` used to be listed under
+        # ``channels``; it is an interface now. Normalize it here with a
+        # warning so old manifests keep working.
+        channels = list(data.get("channels", ["streamlit"]) or [])
+        interfaces = list(data.get("interfaces", []) or [])
+        if "a2a" in channels:
+            log_warning("channels.a2a is deprecated; list 'a2a' under interfaces")
+            channels = [name for name in channels if name != "a2a"]
+            if "a2a" not in interfaces:
+                interfaces.append("a2a")
+        gates = list(data.get("gates", []) or [])
+
         manifest = cls(
             name=data.get("name", "semente-app"),
             language=data.get("language", "en"),
             domain_module=data.get("domain_module", "domain"),
             prompts_dir=data.get("prompts_dir"),
             engine=data.get("engine"),
-            channels=data.get("channels", ["streamlit"]),
+            channels=channels,
+            interfaces=interfaces,
+            gates=gates,
             features=data.get("features", {}),
             models=data.get("models", {}),
             a2a=data.get("a2a") or {},
@@ -152,7 +168,9 @@ class Manifest:
         log_info(
             f"manifest={Path(path)} name={manifest.name} "
             f"engine={manifest.engine or 'default'} language={manifest.language} "
-            f"channels={','.join(manifest.channels)}"
+            f"channels={','.join(manifest.channels)} "
+            f"interfaces={','.join(manifest.interfaces) or 'none'} "
+            f"gates={','.join(manifest.gates) or 'none'}"
         )
         log_debug(f"manifest features: {_feature_summary(manifest.features)}")
         if manifest.models:
@@ -171,6 +189,10 @@ class Manifest:
         if self.engine:
             data["engine"] = self.engine
         data["channels"] = list(self.channels)
+        if self.interfaces:
+            data["interfaces"] = list(self.interfaces)
+        if self.gates:
+            data["gates"] = list(self.gates)
         if self.features:
             data["features"] = {
                 key: value.model_dump() if isinstance(value, BaseModel) else value

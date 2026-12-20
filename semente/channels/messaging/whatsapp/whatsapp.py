@@ -11,10 +11,11 @@ from typing import List, Optional
 
 from fastapi.routing import APIRouter
 
+from semente.channels.base import Channel
 from semente.channels.messaging.whatsapp.router import attach_routes
 
 
-class Whatsapp:
+class Whatsapp(Channel):
     type = "whatsapp"
 
     def __init__(
@@ -53,10 +54,15 @@ class Whatsapp:
             if len(self._encryption_key) != 32:
                 raise ValueError("encryption_key must be exactly 32 bytes (64 hex chars)")
 
-        if agent is None:
-            raise ValueError("Whatsapp requires an agent")
+    def mount(self, app, *, harness, manifest) -> None:
+        """Bind the harness (when not supplied) and mount the webhook router."""
+        if self.agent is None:
+            self.agent = harness
+        app.include_router(self.get_router())
 
     def get_router(self) -> APIRouter:
+        if self.agent is None:
+            raise ValueError("Whatsapp is not bound to a harness (pass agent= or mount it via build_app).")
         router = APIRouter(prefix=self.prefix, tags=self.tags)
         return attach_routes(
             router=router,

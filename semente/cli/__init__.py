@@ -18,7 +18,7 @@ from semente.cli.channel_cmd import cmd_channel_actives, cmd_channel_ls, cmd_cha
 from semente.cli.feature_cmd import cmd_feature_actives, cmd_feature_add, cmd_feature_ls, cmd_feature_toggle
 from semente.cli.init_cmd import cmd_init
 from semente.cli.mcp_cmd import cmd_mcp
-from semente.cli.launcher import LAUNCHABLE_INTERFACES, CHANNEL_INTERFACES, cmd_launch
+from semente.cli.launcher import LAUNCHABLE_INTERFACES, SERVED_SURFACES, cmd_launch
 from semente.cli.provider_cmd import (
     KNOWN_PROVIDERS,
     cmd_provider_fallback,
@@ -133,7 +133,7 @@ def build_parser() -> argparse.ArgumentParser:
     # --- launch ---------------------------------------------------------------
     launch = sub.add_parser("launch", help="Launch an app interface")
     launch.add_argument(
-        "interface", choices=LAUNCHABLE_INTERFACES + CHANNEL_INTERFACES, help="Interface to launch"
+        "interface", choices=LAUNCHABLE_INTERFACES + SERVED_SURFACES, help="Interface to launch"
     )
     launch.add_argument("--demo", action="store_true", help="Run the default demo agent (no app needed)")
 

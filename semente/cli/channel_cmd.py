@@ -1,7 +1,8 @@
 """``semente channel`` — list and toggle the manifest channels.
 
-A channel is one of the surfaces Semente can expose the app through
-(``channels`` in the manifest). Toggling edits the manifest only.
+A channel is a transport edge Semente can expose the app through
+(``channels`` in the manifest). Interfaces and gates have their own manifest
+lists and are toggled there. Toggling edits the manifest only.
 """
 
 from __future__ import annotations
@@ -18,7 +19,6 @@ console = Console()
 CHANNELS: dict[str, str] = {
     "streamlit": "Local web chat (dev-friendly UI with a debug panel)",
     "whatsapp": "WhatsApp webhook channel (assembled by build_app; run via main.py)",
-    "a2a": "A2A (Agent2Agent) server: Agent Card + JSON-RPC (assembled by build_app; run via main.py)",
 }
 
 KNOWN_CHANNELS = list(CHANNELS)

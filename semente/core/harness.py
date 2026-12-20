@@ -57,8 +57,10 @@ from pathlib import Path
 from typing import Any, Optional
 
 from semente.backends.base import AgentInput
+from semente.components import select_enabled
 from semente.configs.prompts import set_prompts_dir
 from semente.core.types import Session, SessionStore, StepOutput
+from semente.gates.base import GateChain, GatePhase, GateResult
 from semente.gates.policy.guardrails.base import GuardrailChain, GuardrailContext, GuardrailResult
 from semente.logging import (
     bind_run,
@@ -333,6 +335,10 @@ class Harness:
         guardrails: The :class:`GuardrailChain` composed from the domain's
             ``DomainSpec.guardrails`` — one chain re-used by the pipeline, the
             channels (door redaction/masking), and the persistence sanitization.
+        gates: Optional :class:`GateChain` of registered gates, already
+            filtered by the enable/disable layers.
+        domain_spec: The loaded ``DomainSpec`` (kept for component
+            enable/disable resolution by ``build_app``).
     """
 
     def __init__(
@@ -342,6 +348,8 @@ class Harness:
         manifest: Manifest,
         store: Optional[SessionStore] = None,
         guardrails: Optional["GuardrailChain"] = None,
+        gates: Optional["GateChain"] = None,
+        domain_spec: Any = None,
     ):
         self.agent = agent
         self.welcoming_agent = welcoming_agent
@@ -349,6 +357,8 @@ class Harness:
         self.features = manifest.features or {}
         self.store = store
         self.guardrails = guardrails or GuardrailChain([])
+        self.gates = gates or GateChain([])
+        self.domain_spec = domain_spec
 
     # ------------------------------------------------------------------
     # Public entry points
@@ -435,12 +445,23 @@ class Harness:
                     input, images, audio, files, videos
                 )
 
+                gate_block: Optional[GateResult] = None
+                if self.gates.enabled:
+                    gate_result = self._run_input_gates(user_text, session, channel)
+                    user_text = gate_result.text
+                    run_input.input = user_text
+                    if gate_result.blocked:
+                        gate_block = gate_result
+
                 guardrail_block: Optional[GuardrailResult] = None
-                if self.features.get("guardrails", True):
+                if gate_block is None and self.features.get("guardrails", True):
                     user_text, guardrail_block = self._run_input_guardrails(user_text, session)
                     run_input.input = user_text
 
-                if guardrail_block is not None:
+                if gate_block is not None:
+                    final = StepOutput(content=gate_block.response or "")
+                    log_info("turn routed to gate refusal")
+                elif guardrail_block is not None:
                     final = StepOutput(content=guardrail_block.response or "")
                     log_info(
                         "turn routed to guardrail refusal "
@@ -498,6 +519,8 @@ class Harness:
                     final = routed
 
                 final = self._finalize_output(final, user_id)
+                if self.gates.enabled:
+                    final = self._run_output_gates(final, session, channel)
                 # The input bundle is run-scoped; never persist it (or the raw pasted
                 # GeoJSON) in the history/state.
                 session.session_state.pop("geo_input_context", None)
@@ -798,6 +821,62 @@ class Harness:
         else:
             log_info(f"guardrails[pipeline]: {len(self._chain.guardrails)} guard(s) ran — clean")
         return result.text, None
+
+    # ------------------------------------------------------------------
+    # Gate chain
+    # ------------------------------------------------------------------
+
+    @stage("run_input_gates")
+    def _run_input_gates(
+        self, user_text: str, session: Session, channel: Optional[str]
+    ) -> GateResult:
+        """Run the INPUT gates before guardrails; return the chain decision."""
+        result = self.gates.run(
+            GatePhase.INPUT,
+            user_text,
+            session_state=session.session_state,
+            user_id=session.user_id,
+            channel=channel,
+        )
+        if result.blocked:
+            log_info("gates[input]: blocked the turn — agent skipped")
+        elif result.text != user_text:
+            log_info(f"gates[input]: rewrote text ({len(user_text)}c -> {len(result.text)}c)")
+        else:
+            log_info(f"gates[input]: {len(self.gates.gates)} gate(s) ran — clean")
+        return result
+
+    @stage("run_output_gates")
+    def _run_output_gates(
+        self, response: StepOutput, session: Session, channel: Optional[str]
+    ) -> StepOutput:
+        """Run the OUTPUT gates on the assembled reply, before persistence."""
+        original = response.content or ""
+        result = self.gates.run(
+            GatePhase.OUTPUT,
+            original,
+            session_state=session.session_state,
+            user_id=session.user_id,
+            channel=channel,
+        )
+        if result.blocked:
+            response.content = result.response or ""
+            response.images = []
+            response.videos = []
+            response.audio = []
+            response.files = []
+            log_info("gates[output]: blocked the reply — media cleared")
+            return response
+        if result.text != original:
+            response.content = result.text
+            # The audio was synthesized from the un-gated text; do not deliver it.
+            if response.audio:
+                log_warning("gates[output]: text rewritten — generated audio cleared")
+                response.audio = []
+            log_info(f"gates[output]: rewrote reply ({len(original)}c -> {len(result.text)}c)")
+        else:
+            log_info(f"gates[output]: {len(self.gates.gates)} gate(s) ran — clean")
+        return response
 
     def _run_media_guardrails(self, text: str, label: str) -> str:
         """Guardrail redaction on media-derived text (transcription/description).
@@ -1930,25 +2009,30 @@ def _domain_summary(domain_spec: Any) -> str:
     else:
         tool_part = "tools=0"
     guardrails = getattr(domain_spec, "guardrails", None) or []
+    gates = getattr(domain_spec, "gates", None) or []
     skills = getattr(domain_spec, "skills", None)
     knowledge = getattr(domain_spec, "knowledge", None)
     return (
-        f"{tool_part} guardrails={len(guardrails)} "
+        f"{tool_part} guardrails={len(guardrails)} gates={len(gates)} "
         f"skills={'yes' if skills is not None else 'no'} "
         f"knowledge={'yes' if knowledge is not None else 'no'}"
     )
 
 
-_harness_cache: Harness | None = None
+def build_harness(
+    manifest_path: str | None = None,
+    *,
+    gates: list | None = None,
+) -> Harness:
+    """Build a fresh Harness (manifest + domain + agents + gates).
 
+    Unlike :func:`get_harness`, this never reads or writes the process cache;
+    use it when the gates differ from the default app harness (for example
+    ``build_app(gates=[...])``).
 
-def get_harness(manifest_path: str | None = None) -> Harness:
-    """Load manifest + domain, apply language, build the agents, cache."""
-    global _harness_cache
-    if _harness_cache is not None:
-        log_debug("harness cache hit")
-        return _harness_cache
-
+    ``gates`` are gate instances (or zero-argument classes); they are filtered
+    by the manifest ``gates:`` list and ``DomainSpec.gates``.
+    """
     import os
     from time import perf_counter
 
@@ -2006,16 +2090,56 @@ def get_harness(manifest_path: str | None = None) -> Harness:
     )
     guardrails = GuardrailChain(domain_spec.guardrails)
     set_active_chain(guardrails)
-    _harness_cache = Harness(
+
+    registered_gates = list(gates or [])
+    enabled_gates = select_enabled(
+        kind="gates",
+        registered=[getattr(gate, "name", "") for gate in registered_gates],
+        manifest_names=manifest.gates,
+        domain_names=domain_spec.gates,
+    )
+    gate_chain = GateChain(
+        [gate for gate in registered_gates if getattr(gate, "name", "") in enabled_gates]
+    )
+    if not registered_gates and (manifest.gates or domain_spec.gates):
+        log_warning(
+            "gates enabled in manifest/domain but no instances registered; "
+            "pass gates=[...] to build_app or get_harness"
+        )
+
+    harness = Harness(
         agent=agent,
         welcoming_agent=welcoming_agent,
         manifest=manifest,
         store=store,
         guardrails=guardrails,
+        gates=gate_chain,
+        domain_spec=domain_spec,
     )
     log_info(
         f"init done in {(perf_counter() - started) * 1000:.0f}ms "
         f"store={'on' if store is not None else 'none'} "
-        f"guardrails={len(guardrails.guardrails)}"
+        f"guardrails={len(guardrails.guardrails)} "
+        f"gates={','.join(gate_chain.names) or 'none'}"
     )
+    return harness
+
+
+_harness_cache: Harness | None = None
+
+
+def get_harness(manifest_path: str | None = None, *, gates: list | None = None) -> Harness:
+    """Return the cached process harness, building it on first use.
+
+    Explicit ``gates`` bypass the cache and build a fresh harness, so an app
+    assembled with custom gates never inherits a cached no-gate harness.
+    """
+    global _harness_cache
+    if gates is not None:
+        log_debug("harness build: explicit gates (cache bypassed)")
+        return build_harness(manifest_path, gates=gates)
+    if _harness_cache is not None:
+        log_debug("harness cache hit")
+        return _harness_cache
+    _harness_cache = build_harness(manifest_path)
     return _harness_cache

@@ -12,6 +12,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
+from semente.interfaces.base import Interface
 from semente.logging import log_debug, log_error, log_info, log_warning, short
 
 PROTOCOL_VERSION = "0.3.0"
@@ -52,25 +53,28 @@ def _text_of(message: dict[str, Any]) -> str:
     return "\n".join(t for t in texts if t.strip())
 
 
-class A2A:
+class A2A(Interface):
     """Builds the FastAPI router that serves the app over A2A.
 
     Args:
         agent: The ``Harness`` (anything with ``run(user_id=, session_id=, input=)``
-            returning an object with a ``content`` string).
-        name: Agent name for the card (the manifest name).
-        card: Optional ``manifest.a2a`` block: ``description``, ``version`` and
-            ``skills``.
+            returning an object with a ``content`` string). Bound at mount time
+            when omitted.
+        name: Agent name for the card. Defaults to the manifest name at mount.
+        card: Optional Agent Card block: ``description``, ``version`` and
+            ``skills``. Falls back to ``manifest.a2a`` when omitted.
         api_key: Bearer key; defaults to the ``A2A_API_KEY`` env var. ``None``
             or empty disables auth.
         public_url: Externally reachable base URL; defaults to ``A2A_PUBLIC_URL``
             or, when unset, the URL the request came in on.
     """
 
+    type = "a2a"
+
     def __init__(
         self,
-        agent: Any,
-        name: str,
+        agent: Any = None,
+        name: Optional[str] = None,
         card: Optional[dict[str, Any]] = None,
         api_key: Optional[str] = None,
         public_url: Optional[str] = None,
@@ -80,6 +84,16 @@ class A2A:
         self.card_config = card or {}
         self.api_key = api_key if api_key is not None else os.getenv("A2A_API_KEY") or None
         self.public_url = (public_url or os.getenv("A2A_PUBLIC_URL") or "").rstrip("/") or None
+
+    def mount(self, app, *, harness, manifest) -> None:
+        """Bind the harness/manifest defaults and mount the A2A router."""
+        if self.agent is None:
+            self.agent = harness
+        if self.name is None:
+            self.name = manifest.name
+        if not self.card_config:
+            self.card_config = dict(manifest.a2a or {})
+        app.include_router(self.get_router())
 
     # ------------------------------------------------------------------
     # Agent Card
@@ -199,6 +213,8 @@ class A2A:
     # Router
     # ------------------------------------------------------------------
     def get_router(self) -> APIRouter:
+        if self.agent is None or self.name is None:
+            raise ValueError("A2A is not bound to a harness/name (pass them or mount it via build_app).")
         router = APIRouter(tags=["A2A"])
 
         async def card(request: Request) -> JSONResponse:

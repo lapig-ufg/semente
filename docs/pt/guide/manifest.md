@@ -9,7 +9,9 @@ language: pt-BR              # opcional; carrega prompts/<lang>/ se existir
 domain_module: domain        # caminho de import que expõe `domain_spec`
 prompts_dir: domain/prompts  # opcional; diretório de prompts explícito (sobrescreve language)
 engine: agno                 # agno (padrão) | adk | bare
-channels: [streamlit]        # streamlit, whatsapp e/ou a2a
+channels: [streamlit]        # canais habilitados (streamlit, whatsapp, os seus)
+interfaces: []               # interfaces voltadas a agentes habilitadas (ex.: a2a)
+gates: []                    # gates habilitados, registrados em build_app
 features:                    # booleanos valem true por padrão (terms-acceptance: false)
   onboarding: true           # etapa de boas-vindas + nome/função antes do agente principal; false = responde direto
   first-contact: true        # primeira conversa de persona (saudação + nome/função); false = sem saudação/nome-função
@@ -35,9 +37,35 @@ models:                      # sobrescrita opcional da configuração de modelo 
 | `domain_module` | `str` | `domain` | Caminho de import do módulo que expõe `domain_spec`. |
 | `prompts_dir` | `str` | — | Diretório de prompts explícito (relativo ao cwd). Sobrescreve `language`. |
 | `engine` | `str` | `agno` | Engine de agentes: `agno`, `adk` ou `bare`. Veja [Engines](engines.md). |
-| `channels` | `list` | `[streamlit]` | `streamlit`, `whatsapp` e/ou `a2a`. |
+| `channels` | `list` | `[streamlit]` | Canais habilitados. `streamlit` é a UI launcher; `whatsapp` e nomes próprios são montados pelo `build_app` quando registrados lá. |
+| `interfaces` | `list` | `[]` | Interfaces voltadas a agentes habilitadas (`a2a`, nomes próprios). |
+| `gates` | `list` | `[]` | Gates habilitados, registrados por `build_app(gates=[...])`. |
 | `features` | `dict` | todas `true` (exceto `terms-acceptance`) | Interruptores de features (veja abaixo). |
 | `models` | `dict` | — | Sobrescreve a configuração de modelo do `.env`. |
+
+## Habilitar/desabilitar componentes
+
+`channels`, `interfaces` e `gates` apenas **habilitam ou desabilitam**
+componentes registrados em código:
+
+```python
+app = build_app(
+    "semente.yaml",
+    channels=[MyChannel()],
+    interfaces=[A2A()],
+    gates=[MyGate()],
+)
+```
+
+- Um componente passado ao `build_app` mas não listado aqui fica registrado,
+  porém inerte (logado, não montado/executado).
+- `DomainSpec.channels`, `DomainSpec.interfaces` e `DomainSpec.gates` podem
+  restringir ainda mais o conjunto. Quando o manifesto e o domínio listam
+  nomes, o componente precisa estar nos **dois**.
+- Uma lista vazia significa "sem restrição" naquela camada.
+
+Manifestos antigos que listam `a2a` em `channels` são migrados para
+`interfaces` com aviso de depreciação ao carregar.
 
 ## Resolução da engine
 
@@ -132,8 +160,8 @@ models:
 ## Card do agente A2A
 
 Bloco `a2a` opcional que personaliza o Agent Card servido pelo
-[canal A2A](/pt/guide/channels#a2a). Sem ele, o card usa o nome do manifesto e
-uma skill padrão `chat`.
+[interface A2A](/pt/guide/interfaces#a2a-embutida). Sem ele, o card usa o nome
+do manifesto e uma skill padrão `chat`.
 
 ```yaml
 a2a:

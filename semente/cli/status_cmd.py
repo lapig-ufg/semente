@@ -84,13 +84,31 @@ def cmd_status() -> int:
     app.add_row("APP_ENV", env.get("APP_ENV") or "development")
     console.print(app)
 
-    # --- Channels & Features -------------------------------------------------
+    # --- Components & Features ----------------------------------------------
     channels = Table(show_header=False, box=None, title="Channels", title_justify="left")
     channels.add_column(style="bold cyan")
     channels.add_column()
     for channel in manifest.channels:
         channels.add_row(channel, "[green]enabled[/green]")
     console.print(channels)
+
+    interfaces = Table(show_header=False, box=None, title="Interfaces", title_justify="left")
+    interfaces.add_column(style="bold cyan")
+    interfaces.add_column()
+    for iface in manifest.interfaces:
+        interfaces.add_row(iface, "[green]enabled[/green]")
+    if not manifest.interfaces:
+        interfaces.add_row("(none)", "[red]disabled[/red]")
+    console.print(interfaces)
+
+    gates = Table(show_header=False, box=None, title="Gates", title_justify="left")
+    gates.add_column(style="bold cyan")
+    gates.add_column()
+    for gate in manifest.gates:
+        gates.add_row(gate, "[green]enabled[/green]")
+    if not manifest.gates:
+        gates.add_row("(none)", "[red]disabled[/red]")
+    console.print(gates)
 
     features = Table(show_header=False, box=None, title="Features", title_justify="left")
     features.add_column(style="bold cyan")

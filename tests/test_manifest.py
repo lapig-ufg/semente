@@ -192,3 +192,39 @@ def test_terms_roundtrip_and_source_dir(tmp_path):
     assert loaded.to_dict()["features"]["terms-acceptance"] == {
         "enable": True, "file": "terms.md", "url": ""
     }
+
+def test_component_lists_load_and_roundtrip(tmp_path):
+    """channels/interfaces/gates are independent enable/disable lists."""
+    path = tmp_path / "semente.yaml"
+    path.write_text(
+        "name: components\n"
+        "channels: [streamlit, simple]\n"
+        "interfaces: [a2a]\n"
+        "gates: [max-length]\n",
+        encoding="utf-8",
+    )
+    loaded = Manifest.load(path)
+    assert loaded.channels == ["streamlit", "simple"]
+    assert loaded.interfaces == ["a2a"]
+    assert loaded.gates == ["max-length"]
+
+    loaded.save(path)
+    again = Manifest.load(path)
+    assert again.channels == ["streamlit", "simple"]
+    assert again.interfaces == ["a2a"]
+    assert again.gates == ["max-length"]
+
+
+def test_legacy_a2a_channel_is_migrated_to_interfaces(tmp_path):
+    """Old manifests list a2a under channels; it is an interface now."""
+    path = tmp_path / "semente.yaml"
+    path.write_text("name: legacy\nchannels: [streamlit, a2a]\n", encoding="utf-8")
+
+    loaded = Manifest.load(path)
+
+    assert loaded.channels == ["streamlit"]
+    assert loaded.interfaces == ["a2a"]
+
+    loaded.save(path)
+    assert "a2a" in Manifest.load(path).interfaces
+    assert "a2a" not in Manifest.load(path).channels

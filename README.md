@@ -132,7 +132,9 @@ language: pt-BR              # optional; loads prompts/<lang>/ if present
 domain_module: domain        # import path exposing `domain_spec`
 prompts_dir: domain/prompts  # optional; explicit prompts dir
 engine: agno                 # agno (default) | adk | bare
-channels: [streamlit]        # streamlit and/or whatsapp
+channels: [streamlit]        # enabled channels (streamlit, whatsapp, custom)
+interfaces: []               # enabled agent-facing interfaces (a2a, custom)
+gates: []                    # enabled gates registered by build_app
 features:                    # booleans default to true
   tts: true                  # TTS tool on the welcoming agent
   interaction-assessment: true  # satisfaction/persona loop + remediation; or

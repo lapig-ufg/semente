@@ -24,6 +24,11 @@ class DomainSpec:
         guardrails: Optional input guardrails (``semente.gates.policy.guardrails``
             objects/classes) run in list order over the user input at every
             stage (channels, media, pipeline, persistence).
+        channels/interfaces/gates: Names of the components registered by
+            ``build_app``/``get_harness`` that this app enables. Empty means
+            "no restriction from the domain"; a non-empty list restricts the
+            registered components to those names (the manifest can narrow the
+            list further).
         agent_config: Key into ``prompts/agents.yml`` selecting the agent's
             instructions/metadata. Defaults to ``single_agent``.
         instructions: Optional callable ``(run_context) -> str`` for domain-specific
@@ -36,5 +41,8 @@ class DomainSpec:
     knowledge: Any = None
     skills: Any = None
     guardrails: list = field(default_factory=list)
+    channels: list[str] = field(default_factory=list)
+    interfaces: list[str] = field(default_factory=list)
+    gates: list[str] = field(default_factory=list)
     agent_config: str = "single_agent"
     instructions: Optional[Callable] = None

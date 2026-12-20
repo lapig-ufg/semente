@@ -59,4 +59,6 @@ domain_spec = DomainSpec(
     name="minimal-chat",
     tools=[echo, print_geojson],
     guardrails=[PhoneGuardrail(), EmailGuardrail(), CredentialsBlocker()],
+    channels=["simple"],
+    gates=["max-length"],
 )

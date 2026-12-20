@@ -5,6 +5,10 @@ prompts_dir: domain/prompts
 engine: agno
 channels:
 - streamlit
+- simple
+interfaces: []
+gates:
+- max-length
 features:
   tts: true
   summarization: true

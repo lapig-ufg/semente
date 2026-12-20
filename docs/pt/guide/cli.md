@@ -107,7 +107,11 @@ semente channel whatsapp              # status + as dicas de habilitar/desabilit
 |---|---|
 | `streamlit` | Chat web local (interface amigável ao desenvolvimento, com painel de depuração) |
 | `whatsapp` | Canal de webhook do WhatsApp (montado pelo `build_app`; execute via `main.py`) |
-| `a2a` | Canal JSON-RPC Agent2Agent + Agent Card (montado pelo `build_app`; execute via `main.py`) |
+
+`interfaces` e `gates` são habilitados direto no manifesto
+(`interfaces: [a2a]`, `gates: [meu-gate]`); eles são registrados em código com
+`build_app(interfaces=[...], gates=[...])`. A2A agora é uma interface, não um
+canal.
 
 ## `semente mcp`
 

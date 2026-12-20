@@ -72,6 +72,7 @@ prompts_dir: domain/prompts
 engine: agno
 channels:
 - streamlit
+interfaces:
 - a2a
 a2a:
   description: Responde perguntas sobre o framework Semente, citando a documentação.

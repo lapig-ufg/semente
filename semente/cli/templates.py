@@ -16,6 +16,8 @@ domain_module: domain
 engine: agno
 prompts_dir: domain/prompts
 channels: [streamlit]
+interfaces: []
+gates: []
 features:
   tts: true
   interaction-assessment: {{enable: true, window_size: 5}}

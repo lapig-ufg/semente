@@ -1,12 +1,22 @@
 """minimal-chat entry point — assembles the app from the Semente framework.
 
-Run with:  python main.py   (WhatsApp webhook on port 3000, when the
-whatsapp channel is enabled in semente.yaml)
+Run with:  python main.py
+
+The app registers the example channel (``POST /simple/run``,
+``GET /simple/session/{user_id}``) and the example gate. ``semente.yaml`` and
+the ``DomainSpec`` only enable them by name.
 """
 
 from semente.build import build_app
 
-app = build_app("semente.yaml")
+from app.channels import SimpleChannel
+from app.gates import MaxLengthGate
+
+app = build_app(
+    "semente.yaml",
+    channels=[SimpleChannel()],
+    gates=[MaxLengthGate(max_chars=280)],
+)
 
 if __name__ == "__main__":
     import uvicorn

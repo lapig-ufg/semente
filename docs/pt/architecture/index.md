@@ -122,6 +122,10 @@ Um turno atravessa na ordem: **canal → gate (entrada) → harness → gate
 (ação/saída) → canal**. Pastas reservadas mas ainda não implementadas carregam
 um marcador `soon`.
 
+Componentes são registrados como instâncias (`build_app(channels=...,
+interfaces=..., gates=...)`); o manifesto e o `DomainSpec` apenas habilitam ou
+desabilitam seus nomes.
+
 ## Mapa de pacotes
 
 | Pacote | Responsabilidade |
@@ -142,7 +146,7 @@ um marcador `soon`.
 | `semente/knowledge/` | Fábrica de base de conhecimento neutra quanto à engine e ferramenta de busca |
 | `semente/skills.py` | Carregador SKILL.md neutro quanto à engine (`load_skills`) com três ferramentas de acesso |
 | `semente/cli/` | O comando `semente`: `init`, `config`, `status`, `launch` |
-| `semente/build.py` | `build_app(manifest)` — o ponto de entrada programático |
+| `semente/build.py` | `build_app(manifest, channels=, interfaces=, gates=)` — o ponto de entrada programático |
 
 ## A porta de engine
 
@@ -185,15 +189,18 @@ a variável de ambiente `SEMENTE_ENGINE` → padrão `agno`. Veja
 | Opções em nível de app | `semente.yaml` — veja [Referência do Manifesto](/pt/guide/manifest) |
 | Validação por ferramenta | middleware `@tool(tool_hooks=[...])` — veja `semente/hooks/tool_hooks.py` |
 | A engine de LLM | implemente `EngineBackend` em `semente/backends/<name>/` e registre-o — veja [Engines](/pt/guide/engines) |
-| Um novo canal | implemente um webhook/webapp que chame `get_harness().run()` e monte-o em `semente/build.py` — veja [Canais](/pt/guide/channels) |
+| Um novo canal | herde de `Channel` e passe para `build_app(channels=[...])` — veja [Canais](/pt/guide/channels) |
+| Uma nova interface | herde de `Interface` e passe para `build_app(interfaces=[...])` — veja [Interfaces](/pt/guide/interfaces) |
+| Um novo gate | herde de `Gate` e passe para `build_app(gates=[...])` — veja [Gates](/pt/guide/gates) |
 
 ## Pontos de entrada
 
 | Superfície | O quê | Observações |
 |---|---|---|
 | CLI `semente` | `init`, `config`, `status`, `launch` | `launch streamlit` para a interface de chat de desenvolvimento; `launch --demo` para o agente de demonstração embutido |
-| `build_app(manifest_path)` | App ASGI FastAPI | Monta o webhook do WhatsApp quando `channels` inclui `whatsapp`; execute com `python main.py` |
-| `get_harness(manifest_path)` | O pipeline ativo | O que os canais chamam; o `manifest_path` é resolvido a partir do argumento, de `SEMENTE_MANIFEST` e depois de `./semente.yaml` |
+| `build_app(manifest_path, channels=, interfaces=, gates=)` | App ASGI FastAPI | Monta os componentes habilitados pelo manifesto/DomainSpec; execute com `python main.py` |
+| `get_harness(manifest_path, gates=)` | O pipeline em cache | O que os canais chamam; o `manifest_path` é resolvido a partir do argumento, de `SEMENTE_MANIFEST` e depois de `./semente.yaml` |
+| `build_harness(manifest_path, gates=)` | Um pipeline novo | Igual ao `get_harness`, mas nunca lê/escreve o cache do processo |
 
 ## Observabilidade
 

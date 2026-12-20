@@ -5,6 +5,7 @@ prompts_dir: domain/prompts
 engine: agno
 channels:
 - streamlit
+interfaces:
 - a2a
 features:
   onboarding: false          # no welcome/name/role step: Groot answers right away
