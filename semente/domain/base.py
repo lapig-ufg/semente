@@ -21,7 +21,7 @@ class DomainSpec:
             list or a callable ``(run_context) -> list`` for dynamic selection.
         knowledge: Optional Agno ``Knowledge`` instance (vector KB).
         skills: Optional Agno ``Skills`` instance.
-        guardrails: Optional input guardrails (``semente.guardrails``
+        guardrails: Optional input guardrails (``semente.gates.policy.guardrails``
             objects/classes) run in list order over the user input at every
             stage (channels, media, pipeline, persistence).
         agent_config: Key into ``prompts/agents.yml`` selecting the agent's

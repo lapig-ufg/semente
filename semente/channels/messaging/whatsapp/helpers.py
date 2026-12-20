@@ -9,7 +9,7 @@ import httpx
 
 from semente.logging import log_debug, log_error, log_info, log_warning
 
-from semente.guardrails import (
+from semente.gates.policy.guardrails import (
     GuardrailContext,
     active_chain,
     mask_text,

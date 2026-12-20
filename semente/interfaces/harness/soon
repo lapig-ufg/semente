@@ -1,0 +1,7 @@
+NOT IMPLEMENTED YET (marker: soon).
+
+Harness interface: the typed internal contract that channels and tools use —
+session lifecycle, token/event streaming, state snapshots.
+
+Today ``Harness.run`` is the de facto entry point and its payloads are ad hoc;
+this folder is reserved for the shared contract, not another transport.

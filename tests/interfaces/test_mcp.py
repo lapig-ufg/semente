@@ -10,9 +10,9 @@ from fastapi.testclient import TestClient
 
 pytest.importorskip("mcp")
 
-from semente.interfaces.a2a import A2A  # noqa: E402
-from semente.interfaces.mcp import A2AClientError, build_server, send_message  # noqa: E402
-from semente.interfaces.mcp import server as mcp_server  # noqa: E402
+from semente.interfaces.agents.a2a import A2A  # noqa: E402
+from semente.interfaces.tools.mcp import A2AClientError, build_server, send_message  # noqa: E402
+from semente.interfaces.tools.mcp import server as mcp_server  # noqa: E402
 
 BASE = "http://agent.test"
 REAL_ASYNC_CLIENT = httpx.AsyncClient
@@ -94,7 +94,7 @@ def test_send_message_reports_a2a_errors(remote):
     # tasks/get is unsupported, but an unknown message part still reaches the agent;
     # use an invalid message to provoke an A2A error from the server.
     async def run():
-        # Empty text -> invalid params (-32602) from the A2A channel.
+        # Empty text -> invalid params (-32602) from the A2A interface.
         return await send_message(BASE, "   ", "ctx")
 
     with pytest.raises(A2AClientError, match="A2A error"):

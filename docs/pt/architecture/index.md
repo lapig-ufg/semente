@@ -100,6 +100,28 @@ Fallback de modelo: um segundo `FallbackAgent`, agnóstico de engine, envolve o
 primário — qualquer exceção do primário dispara uma nova tentativa com o modelo
 de fallback.
 
+## Interfaces, canais e gates
+
+O código mantém três conceitos separados:
+
+- **Interfaces** (`semente/interfaces/`) — o *vocabulário*: contratos e schemas
+  que o modelo ou o orquestrador veem. Interfaces de ferramenta (MCP, function
+  calling nativo, SDKs), interfaces de agente (cartões e contratos JSON-RPC
+  A2A) e a API da harness (ciclo de sessão, streaming, snapshots de estado).
+- **Canais** (`semente/channels/`) — a *borda*: adaptadores de transporte que
+  normalizam o payload de uma plataforma (WhatsApp, Instagram, Discord,
+  webhooks, filas, sockets, terminal/IDE) em um único evento de entrada da
+  harness e formatam a resposta na saída. A harness nunca depende do payload
+  de uma plataforma.
+- **Gates** (`semente/gates/`) — a *governança* do loop: onde a harness pausa,
+  bloqueia ou transforma estado. Gates de permissão/HITL, política e segurança
+  (guardrails, prompt injection, DLP, allowlists de peers), qualidade/avaliação
+  e contexto/orçamento.
+
+Um turno atravessa na ordem: **canal → gate (entrada) → harness → gate
+(ação/saída) → canal**. Pastas reservadas mas ainda não implementadas carregam
+um marcador `soon`.
+
 ## Mapa de pacotes
 
 | Pacote | Responsabilidade |
@@ -107,11 +129,12 @@ de fallback.
 | `semente/core/` | O pipeline de turno `Harness`; tipos livres de engine (`StepOutput`, `Session`, `SessionStore`) |
 | `semente/agents/` | Fábricas de agentes: `build_agent`, boas-vindas, mídia, feedback, persona, resumo |
 | `semente/backends/` | A **porta de engine**: contrato (`base.py`), registro e os backends `agno`, `adk`, `bare`; `toolkit.py` é a costura neutra de execução de ferramentas |
-| `semente/interfaces/` | Canais: webapp Streamlit (+ painel de depuração), roteador de webhook do WhatsApp |
+| `semente/interfaces/` | Contratos que o modelo/orquestrador vê: interface de agente A2A (`agents/a2a`), interface de ferramenta MCP (`tools/mcp`); API da harness reservada |
+| `semente/channels/` | Borda de transporte: WhatsApp (`messaging/`), Streamlit (`ui/`); outros adaptadores de mensageria e barramentos de eventos reservados |
+| `semente/gates/` | Governança do loop: guardrails de política (`policy/guardrails`); gates de permissão, qualidade e orçamento reservados. `semente/guardrails/` segue como shim de compatibilidade |
 | `semente/configs/` | Fábrica de config de ambiente, carregador de prompts/i18n, assistente da primeira execução, logging |
 | `semente/domain/` | O ponto de customização: `DomainSpec`, domínio de demonstração |
 | `semente/hooks/` | Middleware de ferramentas (hooks) que acompanha o framework |
-| `semente/guardrails/` | A **interface plugável de guardrails de entrada**: contrato + cadeia (`base.py`), builtins universais (`builtin.py`); detectores específicos de país vão no domínio |
 | `semente/tools/` | Tipos nativos de mídia/ferramentas, decorador `@tool`, `Calculator`, ferramentas do framework (onboarding, persona, feedback, shim de TTS, versão) |
 | `semente/database/` | Sessão/registros SQLAlchemy + modelos (usuários, feedback, sessões) |
 | `semente/schemas/` | Schemas de estado Pydantic (persona, avaliação da interação, linhas de fine-tuning) |

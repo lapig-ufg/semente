@@ -1,4 +1,4 @@
-"""A2A (Agent2Agent) channel — expose the app to other AI agents.
+"""A2A (Agent2Agent) interface — expose the app to other AI agents.
 
 Implements the server side of the A2A protocol (https://a2a-protocol.org) on
 top of the same ``Harness`` every channel uses:
@@ -20,6 +20,6 @@ the scheme. Set ``A2A_PUBLIC_URL`` when the app sits behind a proxy so the
 card carries the externally reachable URL.
 """
 
-from semente.interfaces.a2a.a2a import A2A
+from semente.interfaces.agents.a2a.a2a import A2A
 
 __all__ = ["A2A"]

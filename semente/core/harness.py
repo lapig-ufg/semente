@@ -59,7 +59,7 @@ from typing import Any, Optional
 from semente.backends.base import AgentInput
 from semente.configs.prompts import set_prompts_dir
 from semente.core.types import Session, SessionStore, StepOutput
-from semente.guardrails.base import GuardrailChain, GuardrailContext, GuardrailResult
+from semente.gates.policy.guardrails.base import GuardrailChain, GuardrailContext, GuardrailResult
 from semente.logging import (
     bind_run,
     log_debug,
@@ -1983,7 +1983,7 @@ def get_harness(manifest_path: str | None = None) -> Harness:
     from semente.agents.build_agent import build_agent
     from semente.agents.welcoming_agent import build_welcoming_agent
     from semente.database.session_store import store
-    from semente.guardrails import GuardrailChain, set_active_chain
+    from semente.gates.policy.guardrails import GuardrailChain, set_active_chain
 
     agent = build_agent(domain_spec, manifest)
     log_info(

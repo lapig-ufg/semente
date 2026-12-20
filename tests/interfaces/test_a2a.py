@@ -1,4 +1,4 @@
-"""Tests of the A2A (Agent2Agent) channel: Agent Card + JSON-RPC message/send."""
+"""Tests of the A2A (Agent2Agent) interface: Agent Card + JSON-RPC message/send."""
 
 from types import SimpleNamespace
 
@@ -6,7 +6,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from semente.interfaces.a2a import A2A
+from semente.interfaces.agents.a2a import A2A
 from semente.manifest import Manifest
 
 

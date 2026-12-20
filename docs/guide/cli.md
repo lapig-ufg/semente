@@ -170,5 +170,5 @@ set. Non-interactive contexts (Docker, CI) get a warning listing what is
 missing instead of prompts.
 
 `semente launch whatsapp` explains that WhatsApp is a webhook channel — it
-runs via `python main.py` (FastAPI), not a launcher. Future interfaces
+runs via `python main.py` (FastAPI), not a launcher. Future channels
 (Instagram, ...) will appear here.

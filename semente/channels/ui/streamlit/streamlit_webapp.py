@@ -8,8 +8,8 @@ from typing import List
 from semente import Image, Audio, File
 
 from semente.configs.config import config
-from semente.interfaces.streamlit.debug_helpers import extract_workflow_debug_data, extract_session_state
-from semente.interfaces.streamlit.debug_panel import render_debug_panel
+from semente.channels.ui.streamlit.debug_helpers import extract_workflow_debug_data, extract_session_state
+from semente.channels.ui.streamlit.debug_panel import render_debug_panel
 from semente.core.harness import get_harness
 from semente.logging import log_debug, log_error
 

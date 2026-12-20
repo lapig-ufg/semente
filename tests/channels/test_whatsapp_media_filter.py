@@ -5,11 +5,11 @@ Some engines return in the run output the same media instances passed to
 echoing the user's media back. ``filter_generated_media`` also drops
 internal GeoJSON artifacts (``format="geojson"``).
 
-    .venv/bin/python -m pytest tests/interfaces/test_whatsapp_media_filter.py -v
+    .venv/bin/python -m pytest tests/channels/test_whatsapp_media_filter.py -v
 """
 
 from semente.core.types import StepOutput
-from semente.interfaces.whatsapp.helpers import filter_generated_media
+from semente.channels.messaging.whatsapp.helpers import filter_generated_media
 from semente.tools.types import Audio, File, Image, Video
 
 

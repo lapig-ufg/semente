@@ -1,7 +1,7 @@
 """Unit tests for the pluggable input-guardrail interface
-(``semente/guardrails``): the contract, the regex base, the builtins, the
-chain composition, blocking, masking, and JSON sanitization. Fully
-deterministic — no LLM/network.
+(``semente/gates/policy/guardrails``): the contract, the regex base, the
+builtins, the chain composition, blocking, masking, and JSON sanitization.
+Fully deterministic — no LLM/network.
 """
 
 import logging
@@ -13,7 +13,7 @@ from semente import DomainSpec
 from semente.core.harness import Harness
 from semente.core.types import Session
 from semente.manifest import Manifest
-from semente.guardrails import (
+from semente.gates.policy.guardrails import (
     CardGuardrail,
     EmailGuardrail,
     GuardrailChain,

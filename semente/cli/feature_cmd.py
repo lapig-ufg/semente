@@ -106,10 +106,10 @@ Plug into your domain::
 
 from __future__ import annotations
 
-from semente.guardrails import CardGuardrail, EmailGuardrail
+from semente.gates.policy.guardrails import CardGuardrail, EmailGuardrail
 
 # Ready-to-use, universally-safe guards. Mix in your own by subclassing
-# RegexGuardrail (semente.guardrails) — country-specific detectors belong
+# RegexGuardrail (semente.gates.policy.guardrails) — country-specific detectors belong
 # to the domain, not the framework.
 GUARDRAILS = [
     EmailGuardrail(),

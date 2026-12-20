@@ -1,8 +1,8 @@
 """Assemble a Semente application from a manifest.
 
 The single entry point: loads the manifest, applies the prompts dir, imports
-the domain, builds the Harness (agents + pipeline), and wires the
-channels. The domain is imported *inside* this function (after the prompts
+the domain, builds the Harness (agents + pipeline), and wires the channels and
+interfaces. The domain is imported *inside* this function (after the prompts
 dir is set) so that domain tools loading prompts at import time resolve
 correctly.
 
@@ -29,7 +29,7 @@ def build_app(manifest_path: str | Path | None = None) -> Any:
     """
     from fastapi import FastAPI
 
-    from semente.interfaces.whatsapp import Whatsapp
+    from semente.channels.messaging.whatsapp import Whatsapp
     from semente.manifest import Manifest
     from semente.core.harness import get_harness
     from semente.logging import log_debug, log_info
@@ -45,7 +45,7 @@ def build_app(manifest_path: str | Path | None = None) -> Any:
         app.include_router(whatsapp.get_router())
         mounted.append("whatsapp")
     if "a2a" in manifest.channels:
-        from semente.interfaces.a2a import A2A
+        from semente.interfaces.agents.a2a import A2A
 
         a2a = A2A(agent=agent, name=manifest.name, card=manifest.a2a)
         app.include_router(a2a.get_router())

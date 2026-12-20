@@ -9,7 +9,7 @@ Guardrails.
 import re
 
 from semente.domain import DomainSpec
-from semente.guardrails import (
+from semente.gates.policy.guardrails import (
     EmailGuardrail,
     GuardrailContext,
     GuardrailResult,

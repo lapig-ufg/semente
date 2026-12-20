@@ -96,6 +96,28 @@ The main agent is built once per app: `_load_domain` imports your
 Model fallback: a second, engine-agnostic `FallbackAgent` wraps the primary —
 any exception from the primary triggers one retry with the fallback model.
 
+## Interfaces, channels and gates
+
+The codebase keeps three concepts apart:
+
+- **Interfaces** (`semente/interfaces/`) — the *vocabulary*: contracts and
+  schemas the model or orchestrator sees. Tool interfaces (MCP, native
+  function calling, SDKs), agent interfaces (A2A cards and JSON-RPC
+  contracts) and the harness API (session lifecycle, streaming, state
+  snapshots).
+- **Channels** (`semente/channels/`) — the *edge*: transport adapters that
+  normalize a platform payload (WhatsApp, Instagram, Discord, webhooks,
+  queues, sockets, terminal/IDE) into one harness input event, then format the
+  reply on the way out. The harness never depends on a platform payload.
+- **Gates** (`semente/gates/`) — the *governance* of the loop: where the
+  harness pauses, blocks or transforms state. Permission/HITL, policy and
+  safety (guardrails, prompt injection, DLP, peer allowlists), quality/eval
+  and context/budget gates.
+
+A turn crosses them in order: **channel → gate (input) → harness → gate
+(action/output) → channel**. Folders that are reserved but not implemented
+yet carry a `soon` marker.
+
 ## Package map
 
 | Package | Responsibility |
@@ -103,11 +125,12 @@ any exception from the primary triggers one retry with the fallback model.
 | `semente/core/` | The `Harness` turn pipeline; engine-free types (`StepOutput`, `Session`, `SessionStore`) |
 | `semente/agents/` | Agent factories: `build_agent`, welcoming, media, feedback, persona, summary |
 | `semente/backends/` | The **engine port**: contract (`base.py`), registry, and the `agno`, `adk`, `bare` backends; `toolkit.py` is the engine-neutral tool-execution seam |
-| `semente/interfaces/` | Channels: Streamlit webapp (+ debug panel), WhatsApp webhook router |
+| `semente/interfaces/` | Contracts the model/orchestrator sees: A2A agent interface (`agents/a2a`), MCP tool interface (`tools/mcp`); harness API reserved |
+| `semente/channels/` | Transport edge: WhatsApp (`messaging/`), Streamlit (`ui/`); other messaging adapters and event buses reserved |
+| `semente/gates/` | Loop governance: policy guardrails (`policy/guardrails`); permission, quality and budget gates reserved. `semente/guardrails/` remains a compatibility shim |
 | `semente/configs/` | Env config factory, prompts/i18n loader, first-run wizard, logging |
 | `semente/domain/` | The customization seam: `DomainSpec`, demo domain |
 | `semente/hooks/` | Tool middleware (hooks) shipped with the framework |
-| `semente/guardrails/` | The **pluggable input-guardrail interface**: contract + chain (`base.py`), universal builtins (`builtin.py`); country-specific detectors ride the domain |
 | `semente/tools/` | Native media/tool types, `@tool` decorator, `Calculator`, framework-owned tools (onboarding, persona, feedback, TTS shim, version) |
 | `semente/database/` | SQLAlchemy session/records + models (users, feedback, sessions) |
 | `semente/schemas/` | Pydantic state schemas (persona, interaction assessment, fine-tuning rows) |

@@ -1,0 +1,5 @@
+NOT IMPLEMENTED YET (marker: soon).
+
+Permission / tool gates: human-in-the-loop approval before a sensitive action
+(run a destructive tool, send an outbound message, delegate to a peer), with
+per-channel and per-tool policy.

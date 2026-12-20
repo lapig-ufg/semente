@@ -1,8 +1,9 @@
 # Channels
 
-Semente ships three channels: **WhatsApp** (production, for end users),
-**Streamlit** (development, for debugging) and **A2A** (agent-to-agent). All of
-them run the same Harness.
+Semente ships two channels — **WhatsApp** (production, for end users) and
+**Streamlit** (development, for debugging) — and one **A2A** agent interface
+(agent-to-agent). Channels and the interface all run the same Harness; their
+code lives under `semente/channels/` and `semente/interfaces/` respectively.
 
 ## Streamlit
 
@@ -17,7 +18,7 @@ semente launch streamlit
 Or run the script directly:
 
 ```bash
-streamlit run "$(python -c 'import semente, pathlib; print(pathlib.Path(semente.__file__).parent / "interfaces/streamlit/streamlit_webapp.py")')"
+streamlit run "$(python -c 'import semente, pathlib; print(pathlib.Path(semente.__file__).parent / "channels/ui/streamlit/streamlit_webapp.py")')"
 ```
 
 ## WhatsApp

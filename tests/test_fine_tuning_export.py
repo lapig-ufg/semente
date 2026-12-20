@@ -2,7 +2,7 @@ import pytest
 from pydantic import ValidationError
 
 from semente.manifest import Manifest
-from semente.guardrails import CardGuardrail, EmailGuardrail, GuardrailChain
+from semente.gates.policy.guardrails import CardGuardrail, EmailGuardrail, GuardrailChain
 from semente.schemas.fine_tuning import SFTDatasetRow, DPODatasetRow
 
 

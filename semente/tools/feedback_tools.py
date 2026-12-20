@@ -2,7 +2,7 @@ import re
 from datetime import datetime
 from semente import tool
 from semente.context import Context as RunContext
-from semente.guardrails import mask_text
+from semente.gates.policy.guardrails import mask_text
 from semente.logging import log_debug, log_error
 from semente.configs.prompts import get_tool_description
 
@@ -18,7 +18,7 @@ def _mask_pii(text: str) -> str:
     """Log-safe masking: the active guardrail chain + lat/long pairs.
 
     Country-specific spans are covered by the guardrails the app declares —
-    see ``semente.guardrails``.
+    see ``semente.gates.policy.guardrails``.
     """
     if not text:
         return ""

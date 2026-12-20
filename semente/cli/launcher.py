@@ -17,7 +17,7 @@ CHANNEL_INTERFACES = ["whatsapp", "a2a"]
 
 
 def _streamlit_webapp() -> Path:
-    return Path(__file__).parent.parent / "interfaces" / "streamlit" / "streamlit_webapp.py"
+    return Path(__file__).parent.parent / "channels" / "ui" / "streamlit" / "streamlit_webapp.py"
 
 
 def run_streamlit(demo: bool = False) -> None:
