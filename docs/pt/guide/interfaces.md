@@ -49,6 +49,10 @@ O manifesto e `DomainSpec.interfaces` apenas habilitam/desabilitam nomes
 registrados. Uma lista vazia significa "sem restrição"; quando as duas listas
 não estão vazias, a interface precisa estar nas duas.
 
+Interfaces embutidas são importadas automaticamente quando o manifesto as
+nomeia sem instância: hoje, `a2a`. Interfaces próprias ainda precisam de
+`build_app(interfaces=[...])`.
+
 ## A2A embutida
 
 ```python

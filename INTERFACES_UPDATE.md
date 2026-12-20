@@ -59,14 +59,13 @@ semente/
 │   └── events/                 # soon — queues, webhooks, sockets, terminal
 └── gates/                      # governance
     ├── base.py                 # Gate contract + GateChain + phases
+    ├── budget/max_length.py    # implemented — built-in `max-length` gate
     ├── policy/guardrails/      # implemented — pluggable PII redaction/blocking
     ├── permission/             # soon — HITL approvals
-    ├── quality/                # soon — schema/grounding/evals
-    └── budget/                 # soon — turns/tokens/cost/sandbox
+    └── quality/                # soon — schema/grounding/evals
 
 examples/minimal-chat/app/
-├── channels.py                 # SimpleChannel: POST /simple/run + GET /simple/session/{id}
-└── gates.py                    # MaxLengthGate
+└── channels.py                 # SimpleChannel: POST /simple/run + GET /simple/session/{id}
 ```
 
 Only the **major concept folders** are scaffolded. Specific adapters
@@ -120,10 +119,14 @@ scope.
 9. **Contracts are ABCs** (`Channel`, `Interface`, `Gate`); built-ins
    (`Whatsapp`, `A2A`) implement them. `build_app` rejects non-instances and
    objects that don't implement the contract.
+10. **Manifest names fall back to built-ins.** If a manifest name has no
+    explicit instance, `components.with_builtins` imports it lazily from the
+    built-in registry (`whatsapp`, `a2a`, `max-length`). Explicit instances
+    win; unknown names warn. Custom components still require code.
 
 ## Verification (current)
 
-- `pytest`: **416 passed, 9 failed, 1 skipped** — the 9 failures are the
+- `pytest`: **424 passed, 9 failed, 1 skipped** — the 9 failures are the
   pre-existing `tests/agent/test_feedback_dpo_flow.py` ones. The stale
   `test_cli_channel::test_catalog` now passes (A2A left the channel catalog).
 - `scripts/check_domain_purity.sh`: pass.
@@ -189,6 +192,18 @@ scope.
   `app/gates.py` (`MaxLengthGate`), wired in `main.py`.
 - Split `channels:`/`interfaces:` in the CLI catalog and docs (EN + PT),
   added `docs/guide/{gates,interfaces}.md` and the sidebar entries.
+
+### 2026-12-20 — built-in import fallback
+
+- Added `BUILTIN_COMPONENTS` + `import_builtin`/`with_builtins` to
+  `semente/components.py`.
+- `build_app` now imports built-in channels/interfaces for manifest names not
+  passed explicitly; `build_harness` does the same for gates.
+- Promoted `MaxLengthGate` to a built-in (`gates/budget/max_length.py`,
+  registered as `max-length`); minimal-chat now enables it through the
+  manifest without passing a gate instance.
+- Added tests for built-in lookup, explicit precedence, and manifest-only
+  interface/channel mounting; docs updated (EN + PT).
 
 ## Before merge
 

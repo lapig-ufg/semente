@@ -130,6 +130,30 @@ def test_builtin_interface_defaults_from_manifest(tmp_path, monkeypatch):
     assert "/a2a" in paths
 
 
+def test_manifest_builtin_interface_is_imported_when_missing(tmp_path, monkeypatch):
+    _patch_harness(monkeypatch, _fake_harness())
+    path = _manifest(tmp_path, channels=(), interfaces=("a2a", "recording-interface"))
+    iface = RecordingInterface()
+
+    app = build_app(path, channels=[], interfaces=[iface])
+
+    assert iface.mounted is not None
+    paths = {getattr(route, "path", "") for route in app.routes}
+    assert "/a2a" in paths
+
+
+def test_manifest_builtin_channel_is_imported_when_missing(tmp_path, monkeypatch):
+    monkeypatch.setenv("WHATSAPP_ACCESS_TOKEN", "token")
+    monkeypatch.setenv("WHATSAPP_PHONE_NUMBER_ID", "123")
+    _patch_harness(monkeypatch, _fake_harness())
+    path = _manifest(tmp_path, channels=("streamlit", "whatsapp"))
+
+    app = build_app(path, channels=[], interfaces=[])
+
+    paths = {getattr(route, "path", "") for route in app.routes}
+    assert any(path.startswith("/whatsapp") for path in paths)
+
+
 def test_wrong_contract_raises(tmp_path, monkeypatch):
     _patch_harness(monkeypatch, _fake_harness())
     path = _manifest(tmp_path)

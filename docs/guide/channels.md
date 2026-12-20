@@ -188,8 +188,12 @@ channels: [streamlit, my-channel]
 
 `DomainSpec.channels` can narrow the set further. An empty list means "no
 restriction"; when both lists are non-empty, a channel must be enabled in
-both. A registered but disabled channel is inert. See
-[Interfaces](interfaces.md) for the agent-facing counterpart.
+both. A registered but disabled channel is inert.
+
+Built-in channels are imported automatically when the manifest names them
+without an instance: today `whatsapp`. Custom channels still need
+`build_app(channels=[...])`. See [Interfaces](interfaces.md) for the
+agent-facing counterpart.
 
 ## Minimal example
 

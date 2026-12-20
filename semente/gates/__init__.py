@@ -2,7 +2,8 @@
 
 The contract is :class:`semente.gates.base.Gate`; instances are registered by
 ``build_app(gates=[...])`` (or ``get_harness(gates=...)``) and enabled by name
-in the manifest/DomainSpec. ``GateChain`` runs them in list order.
+in the manifest/DomainSpec. ``GateChain`` runs them in list order. The built-in
+``max-length`` gate lives under ``budget/`` and is imported by name.
 
 Categories:
 

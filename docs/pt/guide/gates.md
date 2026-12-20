@@ -13,19 +13,16 @@ define.
 from semente.gates import Gate, GateContext, GatePhase, GateResult
 
 
-class MaxLengthGate(Gate):
-    name = "max-length"
+class NoShoutingGate(Gate):
+    name = "no-shouting"
     phases = (GatePhase.INPUT,)
 
-    def __init__(self, max_chars: int = 280):
-        self.max_chars = max_chars
-
     def evaluate(self, context: GateContext) -> GateResult:
-        if len(context.text) > self.max_chars:
+        if context.text.isupper() and len(context.text) > 10:
             return GateResult(
                 text=context.text,
                 blocked=True,
-                response="Mensagem muito longa. Encurte, por favor.",
+                response="Evite mensagens em CAIXA ALTA.",
             )
         return GateResult(text=context.text)
 ```
@@ -39,17 +36,37 @@ reescrito), `blocked` e a `response` exibida ao usuário quando bloqueado.
 ```python
 from semente.build import build_app
 
-app = build_app("semente.yaml", gates=[MaxLengthGate(280)])
+app = build_app("semente.yaml", gates=[NoShoutingGate()])
 ```
 
 ```yaml
-gates: [max-length]
+gates: [no-shouting]
 ```
 
 O manifesto e `DomainSpec.gates` apenas habilitam/desabilitam nomes
 registrados. Uma lista vazia significa "sem restrição"; quando as duas listas
 não estão vazias, o gate precisa estar nas duas. Gates registrados mas
 desabilitados ficam inertes.
+
+## Gate embutido
+
+`max-length` acompanha o Semente e pode ser habilitado só pelo manifesto — sem
+instância:
+
+```yaml
+gates: [max-length]
+```
+
+Ele é importado automaticamente (`semente.gates.budget.MaxLengthGate`). Passe
+uma instância apenas para usar outro limite ou resposta:
+
+```python
+from semente.gates.budget import MaxLengthGate
+
+app = build_app("semente.yaml", gates=[MaxLengthGate(max_chars=500)])
+```
+
+Gates próprios ainda precisam ser passados em código.
 
 ## Fases
 
@@ -72,6 +89,6 @@ Eles se compõem: gates de `INPUT` rodam primeiro, depois a cadeia de guardrails
 
 ## Exemplo
 
-`examples/minimal-chat/app/gates.py` — um `MaxLengthGate` conectado em
-`main.py`. O canal de exemplo o executa via `POST /simple/run`; envie uma
-mensagem longa e o gate devolve a recusa sem chamar o agente.
+`examples/minimal-chat` habilita o gate embutido `max-length` pelo
+`semente.yaml` e o executa pelo canal de exemplo: `POST /simple/run` com uma
+mensagem longa devolve a recusa sem chamar o agente.

@@ -57,7 +57,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from semente.backends.base import AgentInput
-from semente.components import select_enabled
+from semente.components import select_enabled, with_builtins
 from semente.configs.prompts import set_prompts_dir
 from semente.core.types import Session, SessionStore, StepOutput
 from semente.gates.base import GateChain, GatePhase, GateResult
@@ -2091,7 +2091,7 @@ def build_harness(
     guardrails = GuardrailChain(domain_spec.guardrails)
     set_active_chain(guardrails)
 
-    registered_gates = list(gates or [])
+    registered_gates = with_builtins("gates", list(gates or []), manifest.gates)
     enabled_gates = select_enabled(
         kind="gates",
         registered=[getattr(gate, "name", "") for gate in registered_gates],

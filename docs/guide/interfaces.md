@@ -50,6 +50,10 @@ The manifest and `DomainSpec.interfaces` only enable/disable registered names.
 An empty list means "no restriction"; when both lists are non-empty, an
 interface must be listed in both.
 
+Built-in interfaces are imported automatically when the manifest names them
+without an instance: today `a2a`. Custom interfaces still need
+`build_app(interfaces=[...])`.
+
 ## Built-in A2A
 
 ```python

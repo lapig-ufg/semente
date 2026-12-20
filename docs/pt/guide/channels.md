@@ -189,8 +189,12 @@ channels: [streamlit, my-channel]
 
 `DomainSpec.channels` pode restringir ainda mais o conjunto. Uma lista vazia
 significa "sem restrição"; quando as duas listas não estão vazias, o canal
-precisa estar nas duas. Um canal registrado mas desabilitado fica inerte. Veja
-[Interfaces](interfaces.md) para a contraparte voltada a agentes.
+precisa estar nas duas. Um canal registrado mas desabilitado fica inerte.
+
+Canais embutidos são importados automaticamente quando o manifesto os nomeia
+sem instância: hoje, `whatsapp`. Canais próprios ainda precisam de
+`build_app(channels=[...])`. Veja [Interfaces](interfaces.md) para a
+contraparte voltada a agentes.
 
 ## Exemplo mínimo
 

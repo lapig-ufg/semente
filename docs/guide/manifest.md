@@ -59,6 +59,9 @@ app = build_app(
 
 - A component passed to `build_app` but not listed here is registered but
   inert (logged, not mounted/run).
+- If a listed name is a built-in (`whatsapp`, `a2a`, `max-length`) and no
+  instance was passed, it is imported automatically from the built-in
+  registry. Custom components still need an instance in code.
 - `DomainSpec.channels`, `DomainSpec.interfaces` and `DomainSpec.gates` can
   narrow the set further. When both the manifest and the domain list names,
   a component must be enabled in **both**.

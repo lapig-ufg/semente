@@ -19,7 +19,9 @@ Components are passed as parameters (instances)::
 
 The manifest (``channels:``/``interfaces:``/``gates:``) and the app's
 ``DomainSpec`` only enable/disable the registered names; they never create
-components. An empty list means "no restriction" for that layer; when both
+components. A manifest name with no explicit instance is imported lazily from
+the built-in registry (``whatsapp``, ``a2a``, ``max-length``); explicit
+instances win. An empty list means "no restriction" for that layer; when both
 layers list names, a component must be enabled in both.
 
 With no explicit lists, the built-in defaults selected by the manifest are
@@ -33,8 +35,8 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from semente.components import select_enabled
-from semente.logging import log_debug, log_info, log_warning
+from semente.components import select_enabled, with_builtins
+from semente.logging import log_debug, log_info
 
 if TYPE_CHECKING:
     from semente.channels.base import Channel
@@ -55,42 +57,6 @@ def _validate(items: Sequence[Any], contract: type, kind: str) -> list[Any]:
     return validated
 
 
-def _default_channels(manifest: Any) -> list[Any]:
-    """Built-in channels selected by the manifest (only when no list is passed)."""
-    from semente.channels.messaging.whatsapp import Whatsapp
-
-    builtins = {"whatsapp": Whatsapp}
-    channels = []
-    for name in dict.fromkeys(manifest.channels):
-        factory = builtins.get(name)
-        if factory is not None:
-            channels.append(factory())
-        elif name != "streamlit":
-            log_warning(
-                f"channel '{name}' has no built-in implementation; "
-                "register it with build_app(channels=[...])"
-            )
-    return channels
-
-
-def _default_interfaces(manifest: Any) -> list[Any]:
-    """Built-in interfaces selected by the manifest (only when no list is passed)."""
-    from semente.interfaces.agents.a2a import A2A
-
-    builtins = {"a2a": A2A}
-    interfaces = []
-    for name in dict.fromkeys(manifest.interfaces):
-        factory = builtins.get(name)
-        if factory is not None:
-            interfaces.append(factory())
-        else:
-            log_warning(
-                f"interface '{name}' has no built-in implementation; "
-                "register it with build_app(interfaces=[...])"
-            )
-    return interfaces
-
-
 def build_app(
     manifest_path: str | Path | None = None,
     *,
@@ -103,11 +69,10 @@ def build_app(
     Args:
         manifest_path: Path to ``semente.yaml``. Defaults to the
             ``SEMENTE_MANIFEST`` env var or ``semente.yaml`` in the cwd.
-        channels: Registered channel instances. ``None`` uses the built-in
-            defaults selected by the manifest; ``[]`` mounts none.
-        interfaces: Registered interface instances. Same semantics.
-        gates: Registered gate instances/classes handed to the harness. Same
-            semantics (``None`` = no explicit gates).
+        channels: Explicit channel instances. Manifest names without an
+            explicit instance are imported from the built-in registry.
+        interfaces: Same semantics for interfaces.
+        gates: Explicit gate instances/classes; same built-in fallback.
 
     Returns:
         The FastAPI/ASGI app; serve with uvicorn.
@@ -121,17 +86,17 @@ def build_app(
 
     path = manifest_path or os.getenv("SEMENTE_MANIFEST", "semente.yaml")
     manifest = Manifest.load(path)
-    harness = get_harness(path, gates=gates)
+    # Resolve manifest-only gate names up front so a cached no-gate harness is
+    # never reused for an app that enables gates.
+    gate_instances = with_builtins("gates", list(gates or []), manifest.gates)
+    harness = get_harness(path, gates=gate_instances if gate_instances else gates)
     domain_spec = getattr(harness, "domain_spec", None)
 
-    registered_channels = (
-        _default_channels(manifest) if channels is None else _validate(channels, Channel, "channels")
-    )
-    registered_interfaces = (
-        _default_interfaces(manifest)
-        if interfaces is None
-        else _validate(interfaces, Interface, "interfaces")
-    )
+    explicit_channels = _validate(channels, Channel, "channels") if channels is not None else []
+    explicit_interfaces = _validate(interfaces, Interface, "interfaces") if interfaces is not None else []
+
+    registered_channels = with_builtins("channels", explicit_channels, manifest.channels)
+    registered_interfaces = with_builtins("interfaces", explicit_interfaces, manifest.interfaces)
 
     enabled_channels = select_enabled(
         kind="channels",

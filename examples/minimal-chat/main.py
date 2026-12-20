@@ -3,20 +3,16 @@
 Run with:  python main.py
 
 The app registers the example channel (``POST /simple/run``,
-``GET /simple/session/{user_id}``) and the example gate. ``semente.yaml`` and
-the ``DomainSpec`` only enable them by name.
+``GET /simple/session/{user_id}``). ``semente.yaml`` enables ``simple`` and the
+built-in ``max-length`` gate; the built-in is imported automatically because
+no gate instance is passed.
 """
 
 from semente.build import build_app
 
 from app.channels import SimpleChannel
-from app.gates import MaxLengthGate
 
-app = build_app(
-    "semente.yaml",
-    channels=[SimpleChannel()],
-    gates=[MaxLengthGate(max_chars=280)],
-)
+app = build_app("semente.yaml", channels=[SimpleChannel()])
 
 if __name__ == "__main__":
     import uvicorn
