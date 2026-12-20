@@ -2,7 +2,7 @@
 
 A domain is a flat bag of tools, an optional vector knowledge base, and
 optional skills. No plugin registry, no interface hierarchy: the framework
-assembles the workflow from this spec plus the ``semente.yaml`` manifest.
+assembles the app from this spec plus the ``semente.yaml`` manifest.
 """
 
 from __future__ import annotations

@@ -8,7 +8,7 @@ from typing import List
 from semente import Image, Audio, File
 
 from semente.configs.config import config
-from semente.channels.ui.streamlit.debug_helpers import extract_workflow_debug_data, extract_session_state
+from semente.channels.ui.streamlit.debug_helpers import extract_turn_debug_data
 from semente.channels.ui.streamlit.debug_panel import render_debug_panel
 from semente.core.harness import get_harness
 from semente.logging import log_debug, log_error
@@ -62,7 +62,6 @@ def logout():
     st.session_state.debug_agent_routing = []
     st.session_state.debug_tool_calls = []
     st.session_state.debug_metrics = []
-    st.session_state.debug_messages = []
 
     st.rerun()
 
@@ -154,8 +153,6 @@ if "debug_tool_calls" not in st.session_state:
     st.session_state.debug_tool_calls = []
 if "debug_metrics" not in st.session_state:
     st.session_state.debug_metrics = []
-if "debug_messages" not in st.session_state:
-    st.session_state.debug_messages = []
 
 # Display previous messages
 for msg_idx, message in enumerate(st.session_state.messages):
@@ -288,28 +285,25 @@ if user_query:
 
             # Extract and store debug data
             try:
-                debug_data = extract_workflow_debug_data(
+                try:
+                    live_state = get_harness().get_session_state(
+                        session_id=st.session_state.session_id
+                    )
+                except Exception:
+                    live_state = {}
+
+                debug_data = extract_turn_debug_data(
                     response=response,
                     session_id=st.session_state.session_id,
                     user_query=user_query,
+                    session_state=live_state,
+                    agent_name=getattr(get_harness(), "name", "assistant"),
                 )
                 st.session_state.debug_log.append(debug_data)
                 st.session_state.debug_agent_routing.extend(debug_data.get("agent_routing_trace", []))
                 st.session_state.debug_tool_calls.extend(debug_data.get("tool_calls_log", []))
                 st.session_state.debug_metrics.append(debug_data.get("metrics_summary", {}))
-                st.session_state.debug_messages.extend(debug_data.get("message_history", []))
-
-                # Get live session state from the agent
-                try:
-                    live_state = get_harness().get_session_state(
-                        session_id=st.session_state.session_id
-                    )
-                    if live_state:
-                        st.session_state.debug_session_state = extract_session_state(live_state)
-                    else:
-                        st.session_state.debug_session_state = debug_data.get("session_state", {})
-                except Exception:
-                    st.session_state.debug_session_state = debug_data.get("session_state", {})
+                st.session_state.debug_session_state = debug_data.get("session_state", {})
             except Exception:
                 log_error("streamlit debug-data extraction failed", exc_info=True)
 

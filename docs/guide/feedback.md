@@ -19,11 +19,6 @@ features:
 It also accepts a plain boolean (`interaction-assessment: false`), which
 expands to `{enable: <bool>, window_size: 5}`.
 
-> **Legacy keys:** the old `feedback_workflow` and `feedback` toggles still
-> load (merged into `interaction-assessment`, with deprecation warnings) —
-> rename them in your manifest. With only legacy keys, `feedback: false`
-> disables the feature like before.
-
 ## The satisfaction agent
 
 When `interaction-assessment` is on, every non-onboarding turn the

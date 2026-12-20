@@ -92,10 +92,9 @@ scope.
 1. **A2A is an interface, not a channel** (agent contract). **MCP is a tool
    interface** (outbound wrapper around a remote agent). WhatsApp and
    Streamlit are channels (messaging / local UI).
-2. **Guardrails are a policy gate**: moved to
-   `gates/policy/guardrails/`. `semente.guardrails` stays as a thin
-   compatibility shim (re-exports the same objects), so existing domains and
-   docs keep working. New code uses the canonical path.
+2. **Guardrails are a policy gate**: moved to `gates/policy/guardrails/`.
+   The old `semente.guardrails` shim was removed in the final cleanup; the
+   canonical path is the only import path.
 3. **Placeholders use `soon` at the category root** — one marker per reserved
    major folder (`interfaces/harness`, `channels/events`, `gates/{permission,
    quality,budget}`). No speculative leaf folders; new adapters appear only
@@ -143,9 +142,9 @@ scope.
 
 ## Verification (current)
 
-- `pytest`: **441 passed, 9 failed, 1 skipped** — the 9 failures are the
-  pre-existing `tests/agent/test_feedback_dpo_flow.py` ones. The stale
-  `test_cli_channel::test_catalog` now passes (A2A left the channel catalog).
+- `pytest`: **449 passed, 1 skipped** — the old feedback-DPO failures were
+  caused by the stale local `tmp/agno.db` schema; removing the generated
+  runtime data and recreating it fixed them.
 - `scripts/check_domain_purity.sh`: pass.
 - `scripts/check_backends.sh`: pass (agno/adk/bare).
 - Real build smoke (`examples/minimal-chat`, dummy key): `build_app` mounted
@@ -162,7 +161,6 @@ scope.
    contract (it remains a `semente launch` script for now).
 4. Implement the reserved categories when they have a use case (event bus,
    quality/budget gates).
-5. Drop the `semente.guardrails` shim after a deprecation window.
 
 ## Change log
 
@@ -261,11 +259,22 @@ scope.
 - Added `tests/test_async.py` (parity, facade, fallback, bare async) and made
   the API/A2A fakes async; updated input-preprocessing and feedback tests.
 
+### 2026-12-20 — legacy cleanup
+
+- Removed the `semente.guardrails` shim, the empty `semente.models` package,
+  and the stale `nodes/`/`steps/`/`workflows/` pycache directories.
+- Removed the untracked `examples/echo_domain` leftover and generated
+  caches/logs/tmp.
+- Removed the legacy manifest aliases (`pii_guardrail`, `feedback`,
+  `feedback_workflow`, `interaction_assessment`, `terms_acceptance`, and
+  `a2a` under `channels`) plus their tests/docs.
+- Rewrote the Streamlit debug extractors around the current `StepOutput`
+  (`extract_turn_debug_data`) and dropped workflow-era tabs/fields.
+- Cleaned stale workflow/orchestrator wording and missing doc references.
+
 ## Before merge
 
 - [ ] Delete this file.
-- [ ] Decide what to do with the 9 pre-existing feedback-DPO test failures (fix here or confirm they land separately).
 - [ ] Manual minimal-chat pass: `python main.py`, then `POST /simple/run` (short + long message) and `GET /simple/session/{user_id}`; also `GET /v1/health`, `POST /v1/runs`, `GET /v1/users/{user_id}/session_state`.
 - [ ] `.venv/bin/python -m pytest` shows no *new* failures.
 - [ ] `scripts/check_backends.sh` and `scripts/check_domain_purity.sh` pass.
-- [ ] Remove the guardrails shim? Only if a deprecation plan replaces it.

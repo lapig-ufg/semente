@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Semente: a domain-neutral multi-agent chat framework (Python 3.12+, `uv`). Apps plug in via a **domain** (`DomainSpec` in `domain/__init__.py`) + **manifest** (`semente.yaml`). Full docs: `docs/` (see `docs/architecture/README.md` for the pipeline and package map).
+Semente: a domain-neutral multi-agent chat framework (Python 3.12+, `uv`). Apps plug in via a **domain** (`DomainSpec` in `domain/__init__.py`) + **manifest** (`semente.yaml`). Full docs: `docs/` (see `docs/architecture/index.md` for the pipeline and package map).
 
 ## Commands
 
@@ -33,7 +33,7 @@ uv venv .venv && source .venv/bin/activate   # install: uv pip install -e ".[dev
 ## Entry points
 
 - `semente.core.harness.Harness` owns a full user turn; every async channel awaits `get_harness().arun(...)` (Streamlit uses the sync `run()` facade). Agent construction: `semente/agents/build_agent.py`; programmatic app assembly: `semente/build.py` (`build_app(manifest, channels=, interfaces=, gates=)` → FastAPI ASGI).
-- `semente` CLI (`semente/cli/`): `init`, `feature <name> --enable|--disable`, `channel <name> --enable|--disable`, `provider`, `status`, `launch streamlit|whatsapp [--demo]`. Toggling edits the manifest only; API keys go to `.env` via `provider key`.
+- `semente` CLI (`semente/cli/`): `init`, `feature <name> --enable|--disable`, `channel <name> --enable|--disable`, `provider`, `status`, `launch streamlit|whatsapp [--demo]`, `mcp --url`. Toggling edits the manifest only; API keys go to `.env` via `provider key`.
 
 ## Docs site
 

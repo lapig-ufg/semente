@@ -7,6 +7,7 @@ Usage:
     semente provider ...              # primary/fallback models and API keys
     semente status                    # app overview: manifest, env health, doctor checks
     semente launch <iface>            # run an interface (streamlit [--demo])
+    semente mcp --url <a2a-url>       # expose a remote A2A agent as one MCP tool
 """
 
 from __future__ import annotations

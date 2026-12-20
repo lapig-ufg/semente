@@ -1,9 +1,8 @@
-"""Harness — the single-object pipeline that replaces the workflow engine.
+"""Harness — the single-object pipeline for one conversation turn.
 
-One object owns the whole conversation turn: ``run()`` is a thin sequencer
-and each unique stage of the old workflow is a private method whose return
-value is passed explicitly to the next call (no ``StepInput`` thread-local
-registry, no step-name lookups).
+``Harness.arun()`` is the canonical async pipeline; ``Harness.run()`` is the
+sync facade used by Streamlit (and legacy callers). Each stage is a private
+method whose return value is passed explicitly to the next call.
 
 Pipeline (feature toggles from the manifest ``features`` in parentheses):
 
@@ -14,7 +13,7 @@ Pipeline (feature toggles from the manifest ``features`` in parentheses):
                            (first-contact) + profile gate
     ├─ True:  _run_welcoming_agent
     └─ False: _summarize_conversation (summarization)
-              _process_feedback      (interaction_assessment; returns whether a
+              _process_feedback      (interaction-assessment; returns whether a
                                        remediation cycle is open: frustration
                                        detected and the user did not change
                                        the topic)
@@ -29,23 +28,17 @@ Pipeline (feature toggles from the manifest ``features`` in parentheses):
 
 The DPO feedback works in two turns. On frustration (turn n) the rejected
 half is registered right away (NegativeFeedback: ``prompt`` + ``rejected``,
-``chosen`` empty, ``approved`` unset) and
-``assessment.pending`` carries the record id plus the replacement answer
-after the agent runs — and ``cycle_start``, the index where the cycle began.
-On the next turn, if the user evaluates the new answer positively, the
-stored row is completed with ``chosen`` (approved); on a negative evaluation
-the row is kept as a failed remediation (not for training). Either way the
-pending is marked closed and the cycle's history (up to 3 runs, from the
-moment the frustration was noticed) is written onto the row when the turn
-ends.
+``chosen`` empty, ``approved`` unset) and ``assessment.pending`` carries the
+record id plus the replacement answer after the agent runs — and
+``cycle_start``, the index where the cycle began. On the next turn, if the
+user evaluates the new answer positively, the stored row is completed with
+``chosen`` (approved); on a negative evaluation the row is kept as a failed
+remediation (not for training). Either way the pending is marked closed and
+the cycle's history is written onto the row when the turn ends.
 
 Media/summary/feedback/persona agents are imported lazily *inside* the
 methods: their modules build agents at import time, so they must only be
 imported after the language/prompts dir has been applied (``get_harness``).
-
-External interface:
-    Harness  -- the harness object the channels call.
-    get_harness     -- manifest + domain + prompts loading, cached singleton.
 """
 
 from __future__ import annotations
@@ -1267,7 +1260,7 @@ class Harness:
         state["conversation_summary"] = summary_state.summary or ""
         
     def _interaction_assessment_enabled(self) -> bool:
-        """The interaction_assessment gate: bool or {enable, window_size}."""
+        """The interaction-assessment gate: bool or {enable, window_size}."""
         value = self.features.get("interaction-assessment", True)
         if hasattr(value, "enable"):
             return value.enable
@@ -1398,8 +1391,8 @@ class Harness:
         from semente.database.models import NegativeFeedback, PositiveFeedback
         from semente.database.session import SessionLocal, engine
 
-        # The legacy feedback tools used to create the feedback tables via
-        # create_all; after their removal the harness owns table creation.
+        # The harness owns feedback-table creation (the old tools did it via
+        # create_all before they were removed).
         NegativeFeedback.metadata.create_all(bind=engine)
 
         state = session.session_state

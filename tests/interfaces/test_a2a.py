@@ -150,7 +150,7 @@ def test_api_key_is_enforced_when_configured():
 def test_manifest_a2a_block_round_trips(tmp_path):
     path = tmp_path / "semente.yaml"
     path.write_text(
-        "name: groot\nchannels: [streamlit, a2a]\na2a:\n  description: Docs helper\n  version: '1.0'\n",
+        "name: groot\nchannels: [streamlit]\ninterfaces: [a2a]\na2a:\n  description: Docs helper\n  version: '1.0'\n",
         encoding="utf-8",
     )
     manifest = Manifest.load(path)

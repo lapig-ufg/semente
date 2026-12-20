@@ -2,12 +2,13 @@
 
 Implements the Semente engine port on top of ``google-adk``.
 
-Key adaptations (see MULTI_ENGINE.md §4.2):
+Key adaptations (see ``docs/architecture/index.md`` and
+``docs/guide/engines.md``):
 - **Dynamic tools**: the agent (and its tool set) is built per run, resolving
   ``spec.tools`` callables against the run's session state — so staged tool
   switching (e.g. onboarding) works.
 - **State seeding + sync-back**: the ADK session is seeded from Semente's
-  ``input.session_state`` (the orchestrator's dict, by reference); after the
+  ``input.session_state`` (the harness's dict, by reference); after the
   run, ADK's state is written back into that dict in place, so tool mutations
   (terms acceptance, profile updates) persist in the Semente store.
 - **Tool adaptation**: Semente tools -> plain ADK functions; ``run_context`` is
@@ -518,8 +519,7 @@ def _sanitize_name(name: str) -> str:
 
 def _sync(coro_or_val):
     """ADK >= 2.8 session service methods are async; older ones are sync.
-    Works with either (the workflow runs synchronously, so we drive the
-    coroutine on a fresh loop)."""
+    Works with either (the sync path drives the coroutine on a fresh loop)."""
     import asyncio
     import inspect
 

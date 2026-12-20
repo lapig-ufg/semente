@@ -1,7 +1,7 @@
-"""Streamlit debug panel renderer for the Semente multi-agent pipeline.
+"""Streamlit debug panel renderer for the Semente pipeline.
 
-Renders a sidebar expander with tabs for inspecting session state,
-agent routing, tool calls, metrics, and message history in real time.
+Renders a sidebar expander with tabs for inspecting session state, the current
+turn, tool calls and metrics in real time.
 """
 
 from typing import Any, Dict, List
@@ -30,29 +30,28 @@ def render_session_state_tab(session_state: Dict[str, Any]) -> None:
                 st.json({"value": value})
 
 
-def render_agent_routing_tab(routing_data: List[Dict[str, Any]]) -> None:
-    """Tab 2: Agent Routing Trace.
+def render_turn_tab(routing_data: List[Dict[str, Any]]) -> None:
+    """Tab 2: Turn Trace.
 
-    Shows which agents ran, in what order, which model they used,
-    and a preview of their response.
+    Shows the completed harness turn, its run id, status and content preview.
     """
     if not routing_data:
-        st.info("No agent routing data yet. Send a message to populate.")
+        st.info("No turn data yet. Send a message to populate.")
         return
 
-    st.subheader("Agent Routing Trace")
+    st.subheader("Turn Trace")
 
     for i, agent_data in enumerate(routing_data):
-        agent_name = agent_data.get("agent_name", "unknown")
+        agent_name = agent_data.get("agent_name", "assistant")
         model = agent_data.get("model", "?")
         provider = agent_data.get("model_provider", "")
         status = agent_data.get("status", "?")
         content_preview = agent_data.get("content", "")
 
-        status_icon = "[OK]" if status == "RunStatus.completed" else "[ERR]" if "error" in status.lower() else "[...]"
+        status_icon = "[OK]" if status == "success" else "[ERR]" if "error" in status.lower() else "[...]"
 
         with st.expander(
-            f"{status_icon} Step {i + 1}: {agent_name}",
+            f"{status_icon} Turn {i + 1}",
             expanded=(i == len(routing_data) - 1),
         ):
             col1, col2 = st.columns(2)
@@ -61,6 +60,9 @@ def render_agent_routing_tab(routing_data: List[Dict[str, Any]]) -> None:
             with col2:
                 st.caption(f"**Provider:** `{provider}`")
 
+            run_id = agent_data.get("run_id")
+            if run_id:
+                st.caption(f"**Run:** `{run_id}`")
             st.caption(f"**Status:** {status}")
 
             if content_preview:
@@ -75,11 +77,6 @@ def render_agent_routing_tab(routing_data: List[Dict[str, Any]]) -> None:
                     st.text(f"  {tc_status} {tool_label}")
                     if tc.get("tool_args"):
                         st.json(tc["tool_args"])
-
-            reasoning = agent_data.get("reasoning_content")
-            if reasoning:
-                with st.expander("Reasoning", expanded=False):
-                    st.text(reasoning)
 
 
 def render_tool_calls_tab(tool_calls: List[Dict[str, Any]]) -> None:
@@ -169,14 +166,6 @@ def render_metrics_tab(metrics_list: List[Dict[str, Any]]) -> None:
                 f"total: {mb.get('total_tokens', 0)}"
             )
 
-    # Step metrics (from WorkflowMetrics)
-    step_metrics = current.get("step_metrics", {})
-    if step_metrics:
-        st.markdown("**Step Metrics**")
-        for step_name, sm in step_metrics.items():
-            with st.expander(f"{step_name}", expanded=False):
-                st.json(sm)
-
     # Cumulative metrics
     if len(metrics_list) > 1:
         st.divider()
@@ -197,74 +186,24 @@ def render_metrics_tab(metrics_list: List[Dict[str, Any]]) -> None:
             st.metric("Total Cost", f"${total_cost:.6f}")
 
 
-def render_messages_tab(messages: List[Dict[str, Any]]) -> None:
-    """Tab 5: Message History.
-
-    Shows the full message history with role badges, agent attribution,
-    and expandable content.
-    """
-    if not messages:
-        st.info("No messages yet. Send a message to populate.")
-        return
-
-    st.subheader("Message History")
-    st.caption(f"Total: {len(messages)} messages in this session")
-
-    ROLE_LABELS = {
-        "system": "[SYS]",
-        "user": "[USR]",
-        "assistant": "[AST]",
-        "tool": "[TOOL]",
-    }
-
-    for i, msg in enumerate(messages):
-        role = msg.get("role", "unknown")
-        content = msg.get("content", "")
-        name = msg.get("name")
-        agent_name = msg.get("agent_name")
-
-        role_tag = ROLE_LABELS.get(role, f"[{role.upper()}]")
-
-        # Header line
-        header_parts = [f"{role_tag} **{role.upper()}**"]
-        if agent_name:
-            header_parts.append(f"({agent_name})")
-        if name:
-            header_parts.append(f"[{name}]")
-
-        with st.expander(" ".join(header_parts), expanded=False):
-            if content:
-                st.text(content[:1000])
-            else:
-                st.caption("(no content)")
-
-            # Tool calls within this message
-            tool_calls = msg.get("tool_calls")
-            if tool_calls:
-                st.caption(f"**Tool calls:** {len(tool_calls)}")
-                for tc in tool_calls:
-                    st.text(f"  → {tc.get('name', '?')}")
-
-
 def render_debug_panel() -> None:
     """Main entry point: renders the debug panel in the Streamlit sidebar.
 
-    Reads debug data from st.session_state and renders tabs for
-    session state, agent routing, tool calls, metrics, and messages.
+    Reads debug data from st.session_state and renders tabs for session state,
+    the current turn, tool calls and metrics.
     """
     # Get data from session state (populated by the webapp after each run)
     session_state = st.session_state.get("debug_session_state", {})
     agent_routing = st.session_state.get("debug_agent_routing", [])
     tool_calls = st.session_state.get("debug_tool_calls", [])
     metrics_list = st.session_state.get("debug_metrics", [])
-    messages = st.session_state.get("debug_messages", [])
 
     with st.sidebar:
         with st.expander("Debug Panel", expanded=False):
             # Quick stats at the top
             col1, col2 = st.columns(2)
             with col1:
-                st.metric("Messages", len(st.session_state.get("messages", [])))
+                st.metric("Turns", len(agent_routing))
             with col2:
                 st.metric("Tool Calls", len(tool_calls))
 
@@ -288,27 +227,23 @@ def render_debug_panel() -> None:
                 st.session_state.debug_agent_routing = []
                 st.session_state.debug_tool_calls = []
                 st.session_state.debug_metrics = []
-                st.session_state.debug_messages = []
                 st.rerun()
 
             st.divider()
 
             # Tabs for different debug views
-            tab_state, tab_routing, tab_tools, tab_metrics, tab_messages = st.tabs(
-                ["State", "Routing", "Tools", "Metrics", "Messages"]
+            tab_state, tab_turn, tab_tools, tab_metrics = st.tabs(
+                ["State", "Turn", "Tools", "Metrics"]
             )
 
             with tab_state:
                 render_session_state_tab(session_state)
 
-            with tab_routing:
-                render_agent_routing_tab(agent_routing)
+            with tab_turn:
+                render_turn_tab(agent_routing)
 
             with tab_tools:
                 render_tool_calls_tab(tool_calls)
 
             with tab_metrics:
                 render_metrics_tab(metrics_list)
-
-            with tab_messages:
-                render_messages_tab(messages)

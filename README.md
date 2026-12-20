@@ -5,7 +5,7 @@ It was extracted from [Pasto Legal](https://github.com/lapig-ufg/pasto-legal)
 (LAPIG/UFG) — an AI assistant that delivers satellite-based pasture diagnostics
 to Brazilian ranchers over WhatsApp.
 
-Semente keeps the domain-neutral engine (multi-agent workflow, WhatsApp +
+Semente keeps the domain-neutral engine (multi-agent pipeline, WhatsApp +
 Streamlit channels, persona/feedback loop, PII guardrails, i18n prompts, TTS)
 and lets you grow a new land-use assistant by supplying a **domain** — tools,
 knowledge base, skills, and prompts.
@@ -93,7 +93,7 @@ Requires `WHATSAPP_*` and `VALKEY_*` env vars (see `.env.example` and the
 User (WhatsApp / Streamlit)
         │
         ▼
-   Semente workflow (the Harness)
+   Semente pipeline (the Harness)
    ├── Input step (media → text, geo → GeoJSON)
    ├── PII guardrail
    ├── Onboarding check (terms + persona)
@@ -131,7 +131,7 @@ channels: [streamlit]
 ## Manifest reference
 
 ```yaml
-name: my-app                 # app name (workflow name)
+name: my-app                 # app name
 language: pt-BR              # optional; loads prompts/<lang>/ if present
 domain_module: domain        # import path exposing `domain_spec`
 prompts_dir: domain/prompts  # optional; explicit prompts dir
@@ -211,7 +211,7 @@ where the release workflow reads it.
 | [Prompts & i18n](docs/guide/prompts.md) | YAML prompts + localization |
 | [Channels](docs/guide/channels.md) | WhatsApp + Streamlit |
 | [Engines](docs/guide/engines.md) | agno / adk / bare backends |
-| [Architecture](docs/architecture/README.md) | Harness pipeline + package map |
+| [Architecture](docs/architecture/index.md) | Harness pipeline + package map |
 | [Deploy the Toy App](docs/deployment/toy-app.md) | Full deployment walkthrough |
 | [Pasto Legal](docs/showcase/pasto-legal.md) | The first seed, as a showcase |
 

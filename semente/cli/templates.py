@@ -2,7 +2,7 @@
 
 A manifest, an .env.example with the standard variable groups, a ``domain/``
 package exposing ``domain_spec``, the localized prompt files, and a FastAPI
-entry point for WhatsApp.
+entry point for the app's channels/interfaces.
 """
 
 from __future__ import annotations
@@ -115,8 +115,8 @@ domain_spec = DomainSpec(
 MAIN_PY_TEMPLATE = '''\
 """{name} entry point — assembles the app from the Semente framework.
 
-Run with:  python main.py   (WhatsApp webhook on port 3000, when the
-whatsapp channel is enabled in semente.yaml)
+Run with:  python main.py   (FastAPI on port 3000; serves the always-on
+/v1 base API and any enabled channels/interfaces)
 """
 
 from semente.build import build_app

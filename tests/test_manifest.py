@@ -1,4 +1,4 @@
-"""Manifest save/load roundtrip, legacy keys, and key stability."""
+"""Manifest save/load roundtrip and key stability."""
 
 from pathlib import Path
 
@@ -48,58 +48,6 @@ def test_load_keeps_explicit_interaction_assessment(tmp_path):
     assert loaded.features["interaction-assessment"] == FeedbackConfig(enable=True, window_size=10)
 
 
-def test_load_normalizes_legacy_feedback_keys(tmp_path):
-    """Legacy keys merge into `interaction-assessment` (kebab-case convention).
-
-    Legacy keys: `feedback_workflow`, `feedback`, and the branch-intermediate
-    `interaction_assessment` snake_case spelling. Precedence: explicit
-    kebab-case key > `feedback` (dict) > `feedback_workflow` (bool). Any
-    legacy disabled gate disables the feature; only `feedback`/explicit keys
-    carry `window_size`.
-    """
-    # feedback: bool -> config default window_size
-    path = tmp_path / "a.yaml"
-    path.write_text("name: a\nfeatures:\n  feedback: false\n", encoding="utf-8")
-    assert Manifest.load(path).features["interaction-assessment"] == FeedbackConfig(enable=False)
-
-    # feedback: dict carries the window_size; feedback_workflow: true is subsumed
-    path = tmp_path / "b.yaml"
-    path.write_text(
-        "name: b\nfeatures:\n"
-        "  feedback_workflow: true\n"
-        "  feedback:\n    enable: true\n    window_size: 10\n",
-        encoding="utf-8",
-    )
-    assert Manifest.load(path).features["interaction-assessment"] == FeedbackConfig(enable=True, window_size=10)
-
-    # either legacy disabled gate wins over the other's enable
-    path = tmp_path / "c.yaml"
-    path.write_text(
-        "name: c\nfeatures:\n"
-        "  feedback_workflow: false\n"
-        "  feedback:\n    enable: true\n",
-        encoding="utf-8",
-    )
-    assert Manifest.load(path).features["interaction-assessment"] == FeedbackConfig(enable=False)
-
-    # an explicit new key wins over the legacy ones entirely
-    path = tmp_path / "d.yaml"
-    path.write_text(
-        "name: d\nfeatures:\n"
-        "  interaction-assessment: true\n"
-        "  feedback_workflow: false\n",
-        encoding="utf-8",
-    )
-    assert Manifest.load(path).features["interaction-assessment"] == FeedbackConfig(enable=True, window_size=5)
-    loaded_keys = set(Manifest.load(path).features)
-    assert "feedback_workflow" not in loaded_keys and "feedback" not in loaded_keys
-
-    # the snake_case intermediate spelling also normalizes (with a warning)
-    path = tmp_path / "e.yaml"
-    path.write_text("name: e\nfeatures:\n  interaction_assessment: true\n", encoding="utf-8")
-    assert Manifest.load(path).features["interaction-assessment"] == FeedbackConfig(enable=True, window_size=5)
-
-
 def test_save_stable_key_order(tmp_path):
     """First keys in the file: name, language, domain_module (readable diffs)."""
     path = tmp_path / "semente.yaml"
@@ -117,19 +65,6 @@ def test_save_omits_unset_optionals(tmp_path):
     content = path.read_text(encoding="utf-8")
     assert "engine" not in content
     assert "models" not in content
-
-
-def test_load_pii_guardrail_alias(tmp_path):
-    """The old ``pii_guardrail`` feature key is normalized to ``guardrails``."""
-    path = tmp_path / "semente.yaml"
-    path.write_text("name: legacy\nfeatures:\n  pii_guardrail: false\n", encoding="utf-8")
-    loaded = Manifest.load(path)
-    assert loaded.features["guardrails"] is False
-    assert "pii_guardrail" not in loaded.features
-    # The alias does not survive a save roundtrip (it is normalized away).
-    loaded.save(path)
-    reloaded = Manifest.load(path)
-    assert reloaded.features["guardrails"] is False
 
 
 def test_load_after_cli_save(tmp_path):
@@ -170,14 +105,6 @@ def test_terms_bool_and_mapping_forms(tmp_path):
     )
 
 
-def test_terms_snake_case_alias_normalizes(tmp_path):
-    path = tmp_path / "semente.yaml"
-    path.write_text("name: c\nfeatures:\n  terms_acceptance: true\n", encoding="utf-8")
-    loaded = Manifest.load(path)
-    assert loaded.features["terms-acceptance"] == TermsConfig(enable=True)
-    assert "terms_acceptance" not in loaded.features
-
-
 def test_terms_roundtrip_and_source_dir(tmp_path):
     path = tmp_path / "nested" / "semente.yaml"
     path.parent.mkdir()
@@ -213,18 +140,3 @@ def test_component_lists_load_and_roundtrip(tmp_path):
     assert again.channels == ["streamlit", "simple"]
     assert again.interfaces == ["a2a"]
     assert again.gates == ["max-length"]
-
-
-def test_legacy_a2a_channel_is_migrated_to_interfaces(tmp_path):
-    """Old manifests list a2a under channels; it is an interface now."""
-    path = tmp_path / "semente.yaml"
-    path.write_text("name: legacy\nchannels: [streamlit, a2a]\n", encoding="utf-8")
-
-    loaded = Manifest.load(path)
-
-    assert loaded.channels == ["streamlit"]
-    assert loaded.interfaces == ["a2a"]
-
-    loaded.save(path)
-    assert "a2a" in Manifest.load(path).interfaces
-    assert "a2a" not in Manifest.load(path).channels

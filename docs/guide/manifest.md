@@ -67,9 +67,6 @@ app = build_app(
   a component must be enabled in **both**.
 - An empty list means "no restriction" from that layer.
 
-Legacy manifests that list `a2a` under `channels` are migrated to
-`interfaces` with a deprecation warning when loaded.
-
 The always-on base HTTP API (`/v1`) is mounted by `build_app` regardless of
 these lists; see [Base API](api.md).
 
@@ -126,21 +123,6 @@ the user while asking for consent). If both `first-contact` and
 is never called. The persona management loop (`interaction-assessment`) is
 unaffected — it keeps refining preferences and regionality; only the
 declaration of name/role is skipped.
-
-### Legacy `terms_text`
-
-The terms reference used to live in `agents.yml` (`welcoming_agent.terms_text`).
-It now comes from `features.terms-acceptance.file`; apps can delete the old
-key from their prompts.
-
-> **Legacy aliases:** the old `features.feedback_workflow` and
-> `features.feedback` keys still load (merged into
-> `interaction-assessment`, with deprecation warnings) — rename them in
-> your manifest.
->
-> **Legacy alias:** the old `features.pii_guardrail` key still loads
-> (normalized to `guardrails`, with a deprecation warning) — rename it in
-> your manifest.
 
 ## Model resolution
 

@@ -5,7 +5,7 @@ each application supplies a :class:`semente.domain.DomainSpec` (tools, knowledge
 skills) plus a ``semente.yaml`` manifest.
 
 The public API below is the stable surface domains import from. Domains never
-import the underlying agent engine (Agno) directly — see ENGINE_ABSTRACTION.md.
+import the underlying agent engine (Agno) directly — see `docs/architecture/index.md`.
 """
 
 __version__ = "0.0.1"

@@ -35,8 +35,7 @@ A cadeia é composta uma vez pelo harness (`get_harness`) e reutilizada em:
 | Logs | Todo guard pode fornecer um `mask()` — as linhas de log mantêm a forma e descartam os valores |
 
 O interruptor de feature `guardrails` no manifesto (padrão `true`) desliga toda a
-cadeia se um dia você precisar (`features.guardrails: false`); a chave legada
-`pii_guardrail` ainda é aceita com um aviso de depreciação.
+cadeia se um dia você precisar (`features.guardrails: false`).
 
 ## Escrevendo os seus
 

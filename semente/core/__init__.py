@@ -5,7 +5,7 @@ External interface:
     get_harness     -- manifest + domain + prompts loading, cached singleton.
     build_harness   -- same, but a fresh instance (used for explicit gates).
     StepOutput    -- the run response envelope (content, media, metrics).
-    AgentSession  -- per-(user, session) state and history record.
+    Session       -- per-(user, session) state and history record.
     SessionStore  -- SQLAlchemy-backed session persistence.
 """
 

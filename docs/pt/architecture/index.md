@@ -141,7 +141,7 @@ desabilitam seus nomes.
 | `semente/backends/` | A **porta de engine**: contrato (`base.py`), registro e os backends `agno`, `adk`, `bare`; `toolkit.py` é a costura neutra de execução de ferramentas |
 | `semente/interfaces/` | Contratos que o modelo/orquestrador vê: interface de agente A2A (`agents/a2a`), interface de ferramenta MCP (`tools/mcp`) e a API HTTP base sempre ativa (`harness/`) |
 | `semente/channels/` | Borda de transporte: WhatsApp (`messaging/`), Streamlit (`ui/`); outros adaptadores de mensageria e barramentos de eventos reservados |
-| `semente/gates/` | Governança do loop: guardrails de política (`policy/guardrails`); gates de orçamento, permissão e qualidade reservados. `semente/guardrails/` segue como shim de compatibilidade |
+| `semente/gates/` | Governança do loop: guardrails de política (`policy/guardrails`); gates de orçamento, permissão e qualidade reservados |
 | `semente/configs/` | Fábrica de config de ambiente, carregador de prompts/i18n, assistente da primeira execução, logging |
 | `semente/domain/` | O ponto de customização: `DomainSpec`, domínio de demonstração |
 | `semente/hooks/` | Middleware de ferramentas (hooks) que acompanha o framework |

@@ -1,8 +1,9 @@
 """The engine port — the contract every backend implements.
 
 Semente owns everything except the LLM loop. A backend provides exactly three
-things: model construction, agent construction, and the agent run primitive.
-See MULTI_ENGINE.md for the full design.
+things: model construction, agent construction, and the agent run primitive
+(``run``/``arun``). See ``docs/architecture/index.md`` and
+``docs/guide/engines.md`` for the full design.
 """
 
 from __future__ import annotations

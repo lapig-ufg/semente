@@ -68,9 +68,6 @@ app = build_app(
   nomes, o componente precisa estar nos **dois**.
 - Uma lista vazia significa "sem restrição" naquela camada.
 
-Manifestos antigos que listam `a2a` em `channels` são migrados para
-`interfaces` com aviso de depreciação ao carregar.
-
 A API HTTP base sempre ativa (`/v1`) é montada pelo `build_app`
 independentemente dessas listas; veja [API Base](api.md).
 
@@ -128,21 +125,6 @@ portão obrigatório (essa etapa saúda o usuário ao pedir consentimento). Se t
 fazer no onboarding e o agente de boas-vindas nunca é chamado. O ciclo de gestão
 de persona (`interaction-assessment`) não muda — ele continua refinando
 preferências e regionalidade; só a declaração de nome/função é pulada.
-
-### `terms_text` legado
-
-A referência dos termos costumava ficar no `agents.yml`
-(`welcoming_agent.terms_text`). Agora ela vem de
-`features.terms-acceptance.file`; os apps podem apagar a chave antiga dos seus
-prompts.
-
-> **Aliases legados:** as antigas chaves `features.feedback_workflow` e
-> `features.feedback` ainda carregam (mescladas em `interaction-assessment`, com
-> avisos de depreciação) — renomeie-as no seu manifesto.
->
-> **Alias legado:** a antiga chave `features.pii_guardrail` ainda carrega
-> (normalizada para `guardrails`, com um aviso de depreciação) — renomeie-a no
-> seu manifesto.
 
 ## Resolução de modelos
 

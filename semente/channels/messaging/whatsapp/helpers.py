@@ -435,15 +435,15 @@ async def send_whatsapp_message_async(
 def filter_generated_media(response: Any, input_media: dict) -> dict[str, list]:
     """Split response media into genuinely generated items, dropping echoes.
 
-    Some engines (e.g. agno's Workflow) seed the run output's
-    ``images/videos/audio/files`` with the media passed to ``run()`` (same
-    instances, shallow-copied lists), so sending back everything in those
-    attributes would echo the user's own media. Additionally, the input step
-    attaches converted GeoJSON files (``format="geojson"``) to its step
-    output; those internal artifacts are dropped too.
+    Some engines seed the run output's ``images/videos/audio/files`` with the
+    media passed to ``run()`` (same instances, shallow-copied lists), so
+    sending back everything in those attributes would echo the user's own
+    media. Additionally, input preprocessing attaches converted GeoJSON files
+    (``format="geojson"``) to its step output; those internal artifacts are
+    dropped too.
 
     Args:
-        response: Workflow/Agent run output (attributes accessed via getattr).
+        response: Harness run output (attributes accessed via getattr).
         input_media: The media kwargs passed to ``run()`` (e.g. run_kwargs),
             keyed by "images"/"videos"/"audio"/"files".
 

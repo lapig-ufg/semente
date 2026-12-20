@@ -1,7 +1,7 @@
 """WhatsApp channel — a FastAPI router factory (engine-free).
 
-Wraps the Harness behind the WhatsApp Business API webhook. No Agno
-``BaseInterface``/``AgentOS`` — the router is mounted directly on the app.
+Wraps the Harness behind the WhatsApp Business API webhook; the router is
+mounted directly on the app by ``build_app``.
 """
 
 from __future__ import annotations

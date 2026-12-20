@@ -64,9 +64,6 @@ app = build_app("semente.yaml", interfaces=[A2A()])
 `A2A()` conecta a harness e o nome do manifesto no momento do mount; o Agent
 Card usa o bloco `a2a` do manifesto como fallback quando `card=` não é passado.
 
-Manifestos antigos que listam `a2a` em `channels` são migrados
-automaticamente (com aviso). Manifestos novos devem usar `interfaces: [a2a]`.
-
 ## API base
 
 Todo app também monta uma API HTTP sempre ativa em `/v1` (`HarnessAPI` em

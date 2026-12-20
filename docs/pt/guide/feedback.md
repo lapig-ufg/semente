@@ -19,11 +19,6 @@ features:
 Também aceita um booleano simples (`interaction-assessment: false`), que se
 expande para `{enable: <bool>, window_size: 5}`.
 
-> **Chaves legadas:** os antigos interruptores `feedback_workflow` e `feedback`
-> ainda carregam (mesclados em `interaction-assessment`, com avisos de
-> depreciação) — renomeie-os no seu manifesto. Com apenas chaves legadas,
-> `feedback: false` desabilita o recurso como antes.
-
 ## O agente de satisfação
 
 Com `interaction-assessment` ligado, a cada turno fora do onboarding o **agente

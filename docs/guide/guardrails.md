@@ -35,8 +35,7 @@ The chain is composed once by the harness (`get_harness`) and reused at:
 | Logs | Every guard can provide a `mask()` — log lines keep the shape, drop the values |
 
 The manifest feature toggle `guardrails` (default `true`) turns the whole
-chain off if you ever need it (`features.guardrails: false`); the legacy key
-`pii_guardrail` is still accepted with a deprecation warning.
+chain off if you ever need it (`features.guardrails: false`).
 
 ## Writing your own
 

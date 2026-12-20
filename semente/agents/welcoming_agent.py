@@ -68,7 +68,7 @@ def _get_onboarding_status(
     is skipped entirely (no greeting and no name/role meeting); the terms
     stage, when enabled, is the only onboarding turn left. Completeness is
     judged with the shared ``is_persona_complete`` rule, so it can never drift
-    from the workflow gate.
+    from the onboarding gate.
     """
     if terms_enabled and not session_state.get("terms_accepted", False):
         return OnboardingStatus.NOT_ACCEPTED_TERMS
@@ -221,7 +221,7 @@ def build_welcoming_agent(
                 user_role=user_role,
             )
 
-        # Onboarding complete: the workflow gate routes these users away from
+        # Onboarding complete: the onboarding gate routes these users away from
         # the welcoming agent, so there is no instruction to give.
         return ""
 

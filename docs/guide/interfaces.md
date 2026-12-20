@@ -65,9 +65,6 @@ app = build_app("semente.yaml", interfaces=[A2A()])
 `A2A()` binds the harness and the manifest name at mount time; the Agent Card
 falls back to the manifest `a2a` block when no `card=` is passed.
 
-Legacy manifests that list `a2a` under `channels` are migrated automatically
-(with a warning). New manifests should use `interfaces: [a2a]`.
-
 ## Base API
 
 Every app also mounts an always-on HTTP API at `/v1` (`HarnessAPI` under
