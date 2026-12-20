@@ -154,6 +154,18 @@ def test_manifest_builtin_channel_is_imported_when_missing(tmp_path, monkeypatch
     assert any(path.startswith("/whatsapp") for path in paths)
 
 
+def test_base_api_is_always_mounted(tmp_path, monkeypatch):
+    _patch_harness(monkeypatch, _fake_harness())
+    path = _manifest(tmp_path)
+
+    app = build_app(path, channels=[], interfaces=[])
+
+    paths = {getattr(route, "path", "") for route in app.routes}
+    assert "/v1/health" in paths
+    assert "/v1/runs" in paths
+    assert "/v1/users/{user_id}/session_state" in paths
+
+
 def test_wrong_contract_raises(tmp_path, monkeypatch):
     _patch_harness(monkeypatch, _fake_harness())
     path = _manifest(tmp_path)

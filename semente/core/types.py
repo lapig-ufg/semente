@@ -32,6 +32,8 @@ class StepOutput:
     success: bool = True
     steps: Optional[list["StepOutput"]] = None
     step_name: Optional[str] = None
+    # The run/turn id used in logs; set by Harness.run (API clients get it back).
+    run_id: Optional[str] = None
 
 
 @dataclass

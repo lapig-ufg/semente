@@ -51,7 +51,7 @@ semente/
 │   ├── base.py                 # Interface contract (mount)
 │   ├── agents/a2a/             # implemented — A2A server + Agent Card
 │   ├── tools/mcp/              # implemented — remote A2A agent as one MCP tool
-│   └── harness/                # soon — session API, streaming, snapshots
+│   └── harness/                # implemented — always-on /v1 HTTP API
 ├── channels/                   # I/O edge
 │   ├── base.py                 # Channel contract (mount)
 │   ├── messaging/whatsapp/     # implemented
@@ -125,10 +125,21 @@ scope.
     built-in registry (`whatsapp`, `a2a`). Explicit instances win; unknown
     names warn. There are no built-in gates; gate instances are always passed
     in code.
+11. **The base HTTP API is always mounted.** `build_app` mounts
+    `HarnessAPI` under `/v1` before user channels/interfaces:
+    `GET /health`, `POST /runs` (sync, 201, completed), and
+    `GET /users/{user_id}/session_state`. It is not controlled by
+    manifest/DomainSpec toggles. Optional Bearer auth via
+    `SEMENTE_API_KEY`; if unset, log a warning and keep it open.
+12. **`/v1` errors use one envelope** (`code`, `message`, `details`) scoped to
+    the prefix; other routes keep FastAPI defaults.
+13. **Runs share their log id with the API.** `StepOutput.run_id` /
+    `Harness.run(run_id=...)` carry the id; `/runs` generates it and returns
+    it as `id`.
 
 ## Verification (current)
 
-- `pytest`: **421 passed, 9 failed, 1 skipped** — the 9 failures are the
+- `pytest`: **434 passed, 9 failed, 1 skipped** — the 9 failures are the
   pre-existing `tests/agent/test_feedback_dpo_flow.py` ones. The stale
   `test_cli_channel::test_catalog` now passes (A2A left the channel catalog).
 - `scripts/check_domain_purity.sh`: pass.
@@ -217,11 +228,25 @@ scope.
   (`a2a`); the gates registry is empty until a gate is promoted.
 - Updated tests and EN/PT docs.
 
+### 2026-12-20 — base HTTP API (`/v1`)
+
+- Implemented `semente/interfaces/harness/` as the always-on base API:
+  `HarnessAPI`, Pydantic schemas, base64 media conversion, error envelope.
+- `build_app` mounts it before channels/interfaces; `/v1` is reserved.
+- Routes: `GET /health`, `POST /runs` (sync, 201), and
+  `GET /users/{user_id}/session_state`.
+- Optional Bearer auth via `SEMENTE_API_KEY`; warning + open when unset.
+- Added `StepOutput.run_id` and `Harness.run(run_id=...)` so API ids match logs.
+- Added `tests/interfaces/test_harness_api.py` and the always-mounted
+  assertion in `tests/test_build.py`.
+- Added `docs/guide/api.md` (EN + PT), sidebar entries, and updated the
+  architecture/interfaces/manifest docs.
+
 ## Before merge
 
 - [ ] Delete this file.
 - [ ] Decide what to do with the 9 pre-existing feedback-DPO test failures (fix here or confirm they land separately).
-- [ ] Manual minimal-chat pass: `python main.py`, then `POST /simple/run` (short + long message) and `GET /simple/session/{user_id}`.
+- [ ] Manual minimal-chat pass: `python main.py`, then `POST /simple/run` (short + long message) and `GET /simple/session/{user_id}`; also `GET /v1/health`, `POST /v1/runs`, `GET /v1/users/{user_id}/session_state`.
 - [ ] `.venv/bin/python -m pytest` shows no *new* failures.
 - [ ] `scripts/check_backends.sh` and `scripts/check_domain_purity.sh` pass.
 - [ ] Remove the guardrails shim? Only if a deprecation plan replaces it.

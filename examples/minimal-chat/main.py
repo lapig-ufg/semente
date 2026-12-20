@@ -4,7 +4,8 @@ Run with:  python main.py
 
 The app registers the example channel (``POST /simple/run``,
 ``GET /simple/session/{user_id}``) and the example gate. ``semente.yaml`` and
-the ``DomainSpec`` only enable them by name.
+the ``DomainSpec`` only enable them by name. The always-on base API lives under
+``/v1`` (``/v1/health``, ``/v1/runs``, ``/v1/users/{user_id}/session_state``).
 """
 
 from semente.build import build_app

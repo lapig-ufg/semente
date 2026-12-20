@@ -133,7 +133,7 @@ desabilitam seus nomes.
 | `semente/core/` | O pipeline de turno `Harness`; tipos livres de engine (`StepOutput`, `Session`, `SessionStore`) |
 | `semente/agents/` | Fábricas de agentes: `build_agent`, boas-vindas, mídia, feedback, persona, resumo |
 | `semente/backends/` | A **porta de engine**: contrato (`base.py`), registro e os backends `agno`, `adk`, `bare`; `toolkit.py` é a costura neutra de execução de ferramentas |
-| `semente/interfaces/` | Contratos que o modelo/orquestrador vê: interface de agente A2A (`agents/a2a`), interface de ferramenta MCP (`tools/mcp`); API da harness reservada |
+| `semente/interfaces/` | Contratos que o modelo/orquestrador vê: interface de agente A2A (`agents/a2a`), interface de ferramenta MCP (`tools/mcp`) e a API HTTP base sempre ativa (`harness/`) |
 | `semente/channels/` | Borda de transporte: WhatsApp (`messaging/`), Streamlit (`ui/`); outros adaptadores de mensageria e barramentos de eventos reservados |
 | `semente/gates/` | Governança do loop: guardrails de política (`policy/guardrails`); gates de orçamento, permissão e qualidade reservados. `semente/guardrails/` segue como shim de compatibilidade |
 | `semente/configs/` | Fábrica de config de ambiente, carregador de prompts/i18n, assistente da primeira execução, logging |

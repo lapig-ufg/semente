@@ -78,6 +78,10 @@ python main.py          # FastAPI WhatsApp webhook on :3000
 ngrok http 3000         # expose it, then set the WhatsApp webhook URL
 ```
 
+Every app also exposes the always-on base API under `/v1` (`/v1/health`,
+`/v1/runs`, `/v1/users/{user_id}/session_state`). See the
+[Base API](docs/guide/api.md) guide.
+
 Requires `WHATSAPP_*` and `VALKEY_*` env vars (see `.env.example` and the
 [deployment guide](docs/deployment/toy-app.md)).
 

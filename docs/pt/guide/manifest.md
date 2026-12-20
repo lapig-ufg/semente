@@ -71,6 +71,9 @@ app = build_app(
 Manifestos antigos que listam `a2a` em `channels` são migrados para
 `interfaces` com aviso de depreciação ao carregar.
 
+A API HTTP base sempre ativa (`/v1`) é montada pelo `build_app`
+independentemente dessas listas; veja [API Base](api.md).
+
 ## Resolução da engine
 
 O campo `engine` do manifesto é o primeiro resolvedor. Quando ausente, o Semente

@@ -67,3 +67,9 @@ falls back to the manifest `a2a` block when no `card=` is passed.
 
 Legacy manifests that list `a2a` under `channels` are migrated automatically
 (with a warning). New manifests should use `interfaces: [a2a]`.
+
+## Base API
+
+Every app also mounts an always-on HTTP API at `/v1` (`HarnessAPI` under
+`interfaces/harness/`). It is not toggled by this list: health, runs and
+session-state are available in every instance. See [Base API](api.md).

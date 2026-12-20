@@ -66,3 +66,9 @@ Card usa o bloco `a2a` do manifesto como fallback quando `card=` não é passado
 
 Manifestos antigos que listam `a2a` em `channels` são migrados
 automaticamente (com aviso). Manifestos novos devem usar `interfaces: [a2a]`.
+
+## API base
+
+Todo app também monta uma API HTTP sempre ativa em `/v1` (`HarnessAPI` em
+`interfaces/harness/`). Ela não é alternada por esta lista: health, runs e
+session-state existem em toda instância. Veja [API Base](api.md).

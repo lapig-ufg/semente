@@ -70,6 +70,9 @@ app = build_app(
 Legacy manifests that list `a2a` under `channels` are migrated to
 `interfaces` with a deprecation warning when loaded.
 
+The always-on base HTTP API (`/v1`) is mounted by `build_app` regardless of
+these lists; see [Base API](api.md).
+
 ## Engine resolution
 
 The manifest `engine` field is the first resolver. When absent, Semente falls

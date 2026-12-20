@@ -125,3 +125,10 @@ def test_run_persists_clean_text_not_raw_geojson():
     assert '<geo_input id="geojson"/>' in saved_user_text
     assert '"coordinates"' not in saved_user_text
     assert "geo_input_context" not in store.saved["session_state"]
+
+
+def test_run_id_is_threaded_to_the_output():
+    harness = _harness()
+    out = harness.run(user_id="u", session_id="s", input="hi", run_id="caller-run-id")
+
+    assert out.run_id == "caller-run-id"

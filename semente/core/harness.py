@@ -410,6 +410,7 @@ class Harness:
         session_state: Optional[dict] = None,
         stream: bool = False,
         channel: Optional[str] = None,
+        run_id: Optional[str] = None,
     ) -> StepOutput:
         """Run one full conversation turn.
 
@@ -421,6 +422,8 @@ class Harness:
             stream: Kept for interface compatibility; runs synchronously.
             channel: Optional channel label (``streamlit``, ``whatsapp``, …)
                 shown in every log line of this turn.
+            run_id: Optional caller-supplied run id (the logs use it too); a
+                short UUID is generated when omitted.
 
         Returns:
             The final :class:`StepOutput` (content, media, metrics).
@@ -431,8 +434,9 @@ class Harness:
         if stream:
             log_debug("Harness.run(stream=True): running synchronously.")
 
+        turn_id = run_id or uuid4().hex[:8]
         started = perf_counter()
-        with bind_run(uuid4().hex[:8], channel):
+        with bind_run(turn_id, channel):
             log_info(
                 f"turn start user={_short_id(user_id)} session={_short_id(session_id)} "
                 f"{_input_shape(input, images, videos, audio, files)} "
@@ -526,6 +530,7 @@ class Harness:
                 session.session_state.pop("geo_input_context", None)
                 self._persist_session(session, user_text, final)
                 self._finalize_pending_history(session)
+                final.run_id = turn_id
                 log_info(
                     f"turn done in {(perf_counter() - started) * 1000:.0f}ms "
                     f"content={len(final.content or '')}c "

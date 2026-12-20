@@ -80,9 +80,11 @@ def build_app(
     """
     from fastapi import FastAPI
 
+    from semente import __version__
     from semente.channels.base import Channel
     from semente.core.harness import get_harness
     from semente.interfaces.base import Interface
+    from semente.interfaces.harness import HarnessAPI
     from semente.manifest import Manifest
 
     path = manifest_path or os.getenv("SEMENTE_MANIFEST", "semente.yaml")
@@ -113,7 +115,10 @@ def build_app(
         domain_names=getattr(domain_spec, "interfaces", []),
     )
 
-    app = FastAPI(title=manifest.name)
+    app = FastAPI(title=manifest.name, version=__version__)
+    # The base API is always on: every instance exposes /v1.
+    HarnessAPI().mount(app, harness=harness, manifest=manifest)
+
     mounted_channels = []
     for channel in registered_channels:
         if channel.type not in enabled_channels:
@@ -132,6 +137,7 @@ def build_app(
 
     log_info(
         f"app ready name={manifest.name} "
+        f"api=v1 "
         f"channels={','.join(mounted_channels) or 'none'} "
         f"interfaces={','.join(mounted_interfaces) or 'none'} "
         f"gates={','.join(harness.gates.names) or 'none'}"
