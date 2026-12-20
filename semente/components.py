@@ -26,9 +26,7 @@ BUILTIN_COMPONENTS: dict[str, dict[str, str]] = {
     "interfaces": {
         "a2a": "semente.interfaces.agents.a2a:A2A",
     },
-    "gates": {
-        "max-length": "semente.gates.budget.max_length:MaxLengthGate",
-    },
+    "gates": {},
 }
 
 

@@ -131,7 +131,7 @@ disable their names.
 | `semente/backends/` | The **engine port**: contract (`base.py`), registry, and the `agno`, `adk`, `bare` backends; `toolkit.py` is the engine-neutral tool-execution seam |
 | `semente/interfaces/` | Contracts the model/orchestrator sees: A2A agent interface (`agents/a2a`), MCP tool interface (`tools/mcp`); harness API reserved |
 | `semente/channels/` | Transport edge: WhatsApp (`messaging/`), Streamlit (`ui/`); other messaging adapters and event buses reserved |
-| `semente/gates/` | Loop governance: policy guardrails (`policy/guardrails`) and the built-in `max-length` budget gate; permission and quality gates reserved. `semente/guardrails/` remains a compatibility shim |
+| `semente/gates/` | Loop governance: policy guardrails (`policy/guardrails`); budget, permission and quality gates reserved. `semente/guardrails/` remains a compatibility shim |
 | `semente/configs/` | Env config factory, prompts/i18n loader, first-run wizard, logging |
 | `semente/domain/` | The customization seam: `DomainSpec`, demo domain |
 | `semente/hooks/` | Tool middleware (hooks) shipped with the framework |

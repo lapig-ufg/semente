@@ -59,13 +59,14 @@ semente/
 │   └── events/                 # soon — queues, webhooks, sockets, terminal
 └── gates/                      # governance
     ├── base.py                 # Gate contract + GateChain + phases
-    ├── budget/max_length.py    # implemented — built-in `max-length` gate
     ├── policy/guardrails/      # implemented — pluggable PII redaction/blocking
     ├── permission/             # soon — HITL approvals
-    └── quality/                # soon — schema/grounding/evals
+    ├── quality/                # soon — schema/grounding/evals
+    └── budget/                 # soon — turns/tokens/cost/sandbox
 
 examples/minimal-chat/app/
-└── channels.py                 # SimpleChannel: POST /simple/run + GET /simple/session/{id}
+├── channels.py                 # SimpleChannel: POST /simple/run + GET /simple/session/{id}
+└── gates.py                    # custom MaxLengthGate
 ```
 
 Only the **major concept folders** are scaffolded. Specific adapters
@@ -121,12 +122,13 @@ scope.
    objects that don't implement the contract.
 10. **Manifest names fall back to built-ins.** If a manifest name has no
     explicit instance, `components.with_builtins` imports it lazily from the
-    built-in registry (`whatsapp`, `a2a`, `max-length`). Explicit instances
-    win; unknown names warn. Custom components still require code.
+    built-in registry (`whatsapp`, `a2a`). Explicit instances win; unknown
+    names warn. There are no built-in gates; gate instances are always passed
+    in code.
 
 ## Verification (current)
 
-- `pytest`: **424 passed, 9 failed, 1 skipped** — the 9 failures are the
+- `pytest`: **421 passed, 9 failed, 1 skipped** — the 9 failures are the
   pre-existing `tests/agent/test_feedback_dpo_flow.py` ones. The stale
   `test_cli_channel::test_catalog` now passes (A2A left the channel catalog).
 - `scripts/check_domain_purity.sh`: pass.
@@ -204,6 +206,16 @@ scope.
   manifest without passing a gate instance.
 - Added tests for built-in lookup, explicit precedence, and manifest-only
   interface/channel mounting; docs updated (EN + PT).
+
+### 2026-12-20 — max-length back to the example
+
+- Removed the built-in `MaxLengthGate` and the `max-length` registry entry;
+  `gates/budget/` is reserved again (`soon`).
+- Restored `examples/minimal-chat/app/gates.py` as a custom gate, passed in
+  `main.py` and enabled by name in the manifest/DomainSpec.
+- The built-in fallback remains for channels (`whatsapp`) and interfaces
+  (`a2a`); the gates registry is empty until a gate is promoted.
+- Updated tests and EN/PT docs.
 
 ## Before merge
 

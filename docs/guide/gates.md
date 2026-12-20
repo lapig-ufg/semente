@@ -47,25 +47,9 @@ The manifest and `DomainSpec.gates` only enable/disable registered names. An
 empty list means "no restriction"; when both lists are non-empty, a gate must
 be listed in both. Registered but disabled gates are inert.
 
-## Built-in gate
-
-`max-length` ships with Semente and can be enabled with the manifest alone —
-no instance is needed:
-
-```yaml
-gates: [max-length]
-```
-
-It is imported automatically (`semente.gates.budget.MaxLengthGate`). Pass an
-instance only when you want a different limit or response:
-
-```python
-from semente.gates.budget import MaxLengthGate
-
-app = build_app("semente.yaml", gates=[MaxLengthGate(max_chars=500)])
-```
-
-Custom gates still need to be passed in code.
+There are no built-in gates yet: `gates:` only enables gate instances passed
+to `build_app(gates=[...])`. A manifest name without an instance is reported
+and ignored.
 
 ## Phases
 
@@ -88,7 +72,7 @@ They compose: `INPUT` gates run first, then the guardrail chain.
 
 ## Example
 
-`examples/minimal-chat` enables the built-in `max-length` gate from
-`semente.yaml` and runs it through the example channel:
-`POST /simple/run` with a long message returns the refusal without calling
-the agent.
+`examples/minimal-chat/app/gates.py` defines a custom `MaxLengthGate`,
+registered in `main.py` and enabled by name in `semente.yaml`. The example
+channel runs it through `POST /simple/run`: a long message returns the
+refusal without calling the agent.

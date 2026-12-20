@@ -20,9 +20,10 @@ Components are passed as parameters (instances)::
 The manifest (``channels:``/``interfaces:``/``gates:``) and the app's
 ``DomainSpec`` only enable/disable the registered names; they never create
 components. A manifest name with no explicit instance is imported lazily from
-the built-in registry (``whatsapp``, ``a2a``, ``max-length``); explicit
-instances win. An empty list means "no restriction" for that layer; when both
-layers list names, a component must be enabled in both.
+the built-in registry (``whatsapp``, ``a2a``); explicit instances win. Gates
+have no built-ins yet, so pass gate instances in code. An empty list means
+"no restriction" for that layer; when both layers list names, a component must
+be enabled in both.
 
 With no explicit lists, the built-in defaults selected by the manifest are
 used, preserving the previous behavior.

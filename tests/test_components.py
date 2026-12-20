@@ -60,13 +60,12 @@ def test_unknown_names_are_ignored_and_ignored_names_do_not_warn(caplog):
 
 def test_import_builtin_components_by_name():
     from semente.channels.messaging.whatsapp import Whatsapp
-    from semente.gates.budget import MaxLengthGate
     from semente.interfaces.agents.a2a import A2A
 
     assert isinstance(import_builtin("channels", "whatsapp"), Whatsapp)
     assert isinstance(import_builtin("interfaces", "a2a"), A2A)
-    assert isinstance(import_builtin("gates", "max-length"), MaxLengthGate)
     assert import_builtin("channels", "missing") is None
+    assert import_builtin("gates", "max-length") is None  # no built-in gates yet
 
 
 def test_with_builtins_keeps_explicit_instances():
@@ -75,8 +74,8 @@ def test_with_builtins_keeps_explicit_instances():
 
 
 def test_with_builtins_imports_missing_manifest_names():
-    from semente.gates.budget import MaxLengthGate
+    from semente.interfaces.agents.a2a import A2A
 
-    gates = with_builtins("gates", [], ["max-length"])
-    assert len(gates) == 1
-    assert isinstance(gates[0], MaxLengthGate)
+    interfaces = with_builtins("interfaces", [], ["a2a"])
+    assert len(interfaces) == 1
+    assert isinstance(interfaces[0], A2A)

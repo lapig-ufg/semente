@@ -59,10 +59,10 @@ app = build_app(
 
 - Um componente passado ao `build_app` mas não listado aqui fica registrado,
   porém inerte (logado, não montado/executado).
-- Se o nome listado for um componente embutido (`whatsapp`, `a2a`,
-  `max-length`) e nenhuma instância for passada, ele é importado
-  automaticamente do registro embutido. Componentes próprios ainda precisam
-  de uma instância em código.
+- Se o nome listado for um componente embutido (`whatsapp`, `a2a`) e nenhuma
+  instância for passada, ele é importado automaticamente do registro embutido.
+  Componentes próprios ainda precisam de uma instância em código. Ainda não há
+  gates embutidos.
 - `DomainSpec.channels`, `DomainSpec.interfaces` e `DomainSpec.gates` podem
   restringir ainda mais o conjunto. Quando o manifesto e o domínio listam
   nomes, o componente precisa estar nos **dois**.

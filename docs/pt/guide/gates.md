@@ -48,25 +48,9 @@ registrados. Uma lista vazia significa "sem restrição"; quando as duas listas
 não estão vazias, o gate precisa estar nas duas. Gates registrados mas
 desabilitados ficam inertes.
 
-## Gate embutido
-
-`max-length` acompanha o Semente e pode ser habilitado só pelo manifesto — sem
-instância:
-
-```yaml
-gates: [max-length]
-```
-
-Ele é importado automaticamente (`semente.gates.budget.MaxLengthGate`). Passe
-uma instância apenas para usar outro limite ou resposta:
-
-```python
-from semente.gates.budget import MaxLengthGate
-
-app = build_app("semente.yaml", gates=[MaxLengthGate(max_chars=500)])
-```
-
-Gates próprios ainda precisam ser passados em código.
+Ainda não há gates embutidos: `gates:` apenas habilita instâncias passadas ao
+`build_app(gates=[...])`. Um nome no manifesto sem instância é reportado e
+ignorado.
 
 ## Fases
 
@@ -89,6 +73,7 @@ Eles se compõem: gates de `INPUT` rodam primeiro, depois a cadeia de guardrails
 
 ## Exemplo
 
-`examples/minimal-chat` habilita o gate embutido `max-length` pelo
-`semente.yaml` e o executa pelo canal de exemplo: `POST /simple/run` com uma
-mensagem longa devolve a recusa sem chamar o agente.
+`examples/minimal-chat/app/gates.py` define um `MaxLengthGate` próprio,
+registrado em `main.py` e habilitado por nome no `semente.yaml`. O canal de
+exemplo o executa via `POST /simple/run`: uma mensagem longa devolve a recusa
+sem chamar o agente.
