@@ -153,6 +153,27 @@ def _parse_models(value: Any) -> dict[str, Any]:
     return value
 
 
+def _parse_whatsapp(value: Any) -> dict[str, Any]:
+    """None -> {}; a mapping whose ``location_pin`` (if any) is a mapping with optional str ``source``/``feature_type``."""
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ValueError("whatsapp must be a mapping")
+    for key in value:
+        if key != "location_pin":
+            log_warning(f"manifest: unknown key {key!r} under whatsapp (ignored)")
+    pin = value.get("location_pin")
+    if pin is not None:
+        if not isinstance(pin, dict):
+            raise ValueError("whatsapp.location_pin must be a mapping")
+        for key, item in pin.items():
+            if key not in ("source", "feature_type"):
+                log_warning(f"manifest: unknown key {key!r} under whatsapp.location_pin (ignored)")
+            elif item is not None and not (isinstance(item, str) and item.strip()):
+                raise ValueError(f"whatsapp.location_pin.{key} must be a non-empty string")
+    return value
+
+
 @dataclass
 class Manifest:
     """Parsed ``semente.yaml`` — app-level configuration."""
@@ -170,6 +191,9 @@ class Manifest:
     # Optional Agent Card details for the ``a2a`` interface: ``description``,
     # ``version`` and ``skills`` (list of {id, name, description, tags, examples}).
     a2a: dict[str, Any] = field(default_factory=dict)
+    # WhatsApp channel options: ``location_pin: {source, feature_type}`` picks the FeatureSource and
+    # feature type a location pin registers (see semente.channels.messaging.whatsapp).
+    whatsapp: dict[str, Any] = field(default_factory=dict)
     # Enabled property source keys (see semente.property_sources).
     property_sources: list[str] = field(default_factory=list)
     # Custom feature (ROI) interfaces, name -> {description, attributes}; validated at load
@@ -225,6 +249,7 @@ class Manifest:
             features=features_data,
             models=_parse_models(data.get("models")),
             a2a=data.get("a2a") or {},
+            whatsapp=_parse_whatsapp(data.get("whatsapp")),
             property_sources=_parse_property_sources(data.get("property_sources")),
             feature_types=feature_types,
             geo_files=_parse_geo_files(data.get("geo_files")),
@@ -267,6 +292,8 @@ class Manifest:
             data["models"] = copy.deepcopy(self.models)
         if self.a2a:
             data["a2a"] = dict(self.a2a)
+        if self.whatsapp:
+            data["whatsapp"] = copy.deepcopy(self.whatsapp)
         if self.property_sources:
             data["property_sources"] = list(self.property_sources)
         if self.geo_files:

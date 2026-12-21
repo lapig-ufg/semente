@@ -201,3 +201,58 @@ def test_invalid_feature_types_and_geo_files_fail_at_load(tmp_path):
         path.write_text("name: a\n" + body, encoding="utf-8")
         with pytest.raises(ValueError, match=match):
             Manifest.load(path)
+
+
+def _load_yaml(tmp_path, body):
+    import yaml
+
+    path = tmp_path / "semente.yaml"
+    path.write_text(yaml.safe_dump({"name": "t", **body}), encoding="utf-8")
+    return Manifest.load(path)
+
+
+def test_whatsapp_block_round_trips(tmp_path):
+    block = {"location_pin": {"source": "plots", "feature_type": "farm"}}
+    manifest = _load_yaml(tmp_path, {"whatsapp": block})
+    assert manifest.whatsapp == block
+    assert manifest.to_dict()["whatsapp"] == block
+    out = tmp_path / "out.yaml"
+    manifest.save(out)
+    assert Manifest.load(out).whatsapp == block
+
+
+def test_absent_whatsapp_block_is_not_written(tmp_path):
+    manifest = _load_yaml(tmp_path, {})
+    assert manifest.whatsapp == {}
+    assert "whatsapp" not in manifest.to_dict()
+    assert _load_yaml(tmp_path, {"whatsapp": None}).whatsapp == {}
+
+
+def test_source_only_pin_is_valid(tmp_path):
+    assert _load_yaml(tmp_path, {"whatsapp": {"location_pin": {"source": "plots"}}}).whatsapp["location_pin"] == {
+        "source": "plots"
+    }
+
+
+@pytest.mark.parametrize(
+    "block, message",
+    [
+        ("x", "whatsapp must be a mapping"),
+        ({"location_pin": "plots"}, "whatsapp.location_pin must be a mapping"),
+        ({"location_pin": {"source": 3}}, "whatsapp.location_pin.source must be a non-empty string"),
+        ({"location_pin": {"feature_type": ""}}, "whatsapp.location_pin.feature_type must be a non-empty string"),
+        ({"location_pin": {"source": ["a"]}}, "whatsapp.location_pin.source"),
+    ],
+)
+def test_invalid_whatsapp_blocks(tmp_path, block, message):
+    with pytest.raises(ValueError, match=message):
+        _load_yaml(tmp_path, {"whatsapp": block})
+
+
+def test_unknown_whatsapp_keys_warn(tmp_path, monkeypatch):
+    import semente.manifest as manifest_module
+
+    warnings = []
+    monkeypatch.setattr(manifest_module, "log_warning", warnings.append)
+    _load_yaml(tmp_path, {"whatsapp": {"other": 1, "location_pin": {"zzz": "a"}}})
+    assert any("'other'" in w for w in warnings) and any("'zzz'" in w for w in warnings)
