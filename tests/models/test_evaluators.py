@@ -205,3 +205,27 @@ def test_decorator_assigns_the_key_as_name_when_the_class_has_none():
             return "primary"
 
     assert Named.name == "mine"  # an explicit name is kept
+
+
+def test_decorator_without_parentheses_is_a_clear_error():
+    with pytest.raises(TypeError, match=r"@complexity_evaluator\('name'\)"):
+
+        @complexity_evaluator
+        class Oops(ComplexityEvaluator):
+            def evaluate(self, c):
+                return "primary"
+
+
+def test_subclass_of_a_named_evaluator_gets_the_decorator_key():
+    @complexity_evaluator("my_heuristic")
+    class Sub(HeuristicEvaluator):
+        pass
+
+    assert Sub.name == "my_heuristic" and HeuristicEvaluator.name == "heuristic"
+    assert get_evaluator("my_heuristic").name == "my_heuristic"
+
+    @complexity_evaluator("explicit_key")
+    class Explicit(HeuristicEvaluator):
+        name = "explicit"
+
+    assert Explicit.name == "explicit"

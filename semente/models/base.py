@@ -63,6 +63,12 @@ class ModelProvider:
         """A hook must return a usable model; None or the wrong type fails here, not silently later."""
         if built is None:
             raise TypeError(f"model provider {self.name!r}: for_{engine} returned None; it must return a model")
+        if engine in ("agno", "adk") and isinstance(built, (int, float, bytes, list, tuple, dict, set)):
+            raise TypeError(f"model provider {self.name!r}: for_{engine} returned {type(built).__name__}, not a model")
+        if engine == "agno" and isinstance(built, str):
+            raise TypeError(f"model provider {self.name!r}: for_agno returned a string, not an agno Model")
+        if engine == "adk" and isinstance(built, str) and not built.strip():
+            raise TypeError(f"model provider {self.name!r}: for_adk returned an empty model name")
         if engine == "bare":
             from semente.backends.bare.providers import Provider
 

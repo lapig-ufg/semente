@@ -27,21 +27,21 @@ class Recorder(ModelProvider):
     name = "rec"
 
     def for_agno(self, spec):
-        return ("agno", spec.model_id)
+        return types.SimpleNamespace(engine="agno", model_id=spec.model_id)
 
     def for_bare(self, spec):
         return _Stub(spec.model_id)
 
     def for_adk(self, spec):
-        return ("adk", spec.model_id)
+        return f"adk:{spec.model_id}"
 
 
 def test_build_dispatches_to_engine_hook():
     spec = ModelSpec("rec", "m")
     p = Recorder()
-    assert p.build("agno", spec) == ("agno", "m")
+    assert p.build("agno", spec).model_id == "m"
     assert p.build("bare", spec).model_id == "m"
-    assert p.build("adk", spec) == ("adk", "m")
+    assert p.build("adk", spec) == "adk:m"
 
 
 def test_unknown_engine_raises():
@@ -133,3 +133,29 @@ def test_bad_for_bare_fails_at_agent_build_instead_of_calling_gemini():
     manifest = Manifest(name="t", engine="bare", models={"primary": {"provider": "wrong", "id": "m"}})
     with pytest.raises(TypeError, match="for_bare must return a bare Provider"):
         build_agent(DomainSpec(name="t"), manifest)
+
+
+@pytest.mark.parametrize("engine, wrong", [("agno", ""), ("agno", "gemini"), ("agno", 5), ("agno", [1]),
+                                           ("adk", ""), ("adk", "  "), ("adk", 5), ("adk", {"a": 1})])
+def test_clearly_invalid_agno_adk_models_are_rejected(engine, wrong):
+    class Wrong(ModelProvider):
+        name = "wrong"
+
+        def for_agno(self, spec):
+            return wrong
+
+        for_adk = for_agno
+
+    with pytest.raises(TypeError, match=rf"'wrong'.*for_{engine}"):
+        Wrong().build(engine, ModelSpec("wrong", "m"))
+
+
+def test_adk_string_and_object_models_are_accepted():
+    class Fine(ModelProvider):
+        name = "fine"
+
+        def for_adk(self, spec):
+            return spec.model_id
+
+    assert Fine().build("adk", ModelSpec("fine", "gemini-x")) == "gemini-x"
+    # An arbitrary object (e.g. an ADK BaseLlm) cannot be type-checked without importing ADK; it is accepted.

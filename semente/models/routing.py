@@ -182,8 +182,11 @@ def register_evaluator(name: str, factory: Callable[..., ComplexityEvaluator]) -
 def complexity_evaluator(name: str) -> Callable[[type[E]], type[E]]:
     """Class decorator: ``@complexity_evaluator("mine")`` registers the class."""
 
+    if not isinstance(name, str):
+        raise TypeError("use @complexity_evaluator('name'), with the name in parentheses")
+
     def decorator(cls: type[E]) -> type[E]:
-        if not getattr(cls, "name", ""):
+        if "name" not in cls.__dict__ or not cls.__dict__["name"]:
             cls.name = name  # logs and warnings show evaluator='<key>'
         register_evaluator(name, cls)
         return cls
