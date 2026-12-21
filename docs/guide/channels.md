@@ -108,8 +108,9 @@ What happens on a pin:
    `feature_type`, the coordinates and `source="plots"`. The agent runs through the whole
    harness pipeline (terms acceptance, onboarding gates, guardrails, history); the channel
    does not create features on its own.
-2. `create_feature` with a `source` asks **only that source** for the polygon at the point,
-   even if it is not in `property_sources`.
+2. `create_feature` with a `source` asks **only that source** for the polygon at the point.
+   The pin's source is allowed even if it is not in `property_sources`; for any other source the tool only
+   accepts the ones that are enabled there.
 
 Validated at startup (`build_app` raises a `ValueError` with the reason otherwise):
 

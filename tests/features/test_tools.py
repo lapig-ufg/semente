@@ -181,3 +181,44 @@ def test_create_feature_source_is_ignored_for_geo_input(tools):
     out = call(tools, "create_feature", {"feature_type": "farm", "attributes_json": '{"owner_name": "Ana"}',
                                          "source": "hook"}, ctx(geo=fc(SQUARE)))
     assert out["feature"]["source"] == "geo_input"
+
+
+# ---- source allowlist at the tool boundary (the model must not reach non-enabled sources) -----------
+
+def _app_tools(property_sources, whatsapp=None):
+    """The CRUD tools exactly as build_agent wires them for a manifest."""
+    from semente.agents.build_agent import _with_features
+    from semente.backends.base import AgentSpec
+    from semente.features import manager as manager_module
+    from semente.manifest import Manifest
+
+    feature_source("plots")(lambda lat, lon: SQUARE)
+    feature_source("pinsrc")(lambda lat, lon: BIG)
+    manifest = Manifest(name="t", property_sources=property_sources, whatsapp=whatsapp or {},
+                        feature_types={"farm": {"attributes": {"owner_name": {"type": "str"}}}})
+    spec = _with_features(AgentSpec(name="a", instructions=lambda c: "x", tools=[]), manifest)
+    return {t.name: t for t in spec.tools}
+
+
+CREATE = {"feature_type": "farm", "attributes_json": '{"owner_name": "Ana"}', "latitude": -16.605, "longitude": -49.265}
+
+
+def test_tool_rejects_a_registered_source_that_is_not_enabled():
+    tools = _app_tools(["plots"])
+    out = call(tools, "create_feature", {**CREATE, "source": "buffer"})
+    assert "error" in out and "buffer" in out["error"] and "plots" in out["error"]  # lists the allowed ones
+
+
+def test_tool_accepts_an_enabled_source():
+    out = call(_app_tools(["plots"]), "create_feature", {**CREATE, "source": "plots"})
+    assert out["feature"]["source"] == "plots"
+
+
+def test_tool_accepts_the_pin_source_even_if_not_enabled():
+    tools = _app_tools(["plots"], whatsapp={"location_pin": {"source": "pinsrc", "feature_type": "farm"}})
+    assert call(tools, "create_feature", {**CREATE, "source": "pinsrc"})["feature"]["source"] == "pinsrc"
+    assert "error" in call(tools, "create_feature", {**CREATE, "source": "buffer"})
+
+
+def test_tool_without_source_keeps_the_old_behavior():
+    assert call(_app_tools(["plots"]), "create_feature", CREATE)["feature"]["source"] == "plots"

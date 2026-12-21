@@ -149,8 +149,11 @@ atualizações concorrentes da mesma feição vindas de processos diferentes seg
 `attributes_json` é uma **string** JSON (até 10000 caracteres), não um objeto: alguns engines rejeitam
 schemas de ferramenta com tipo objeto. `create_feature` com latitude e longitude resolve a ROI pelas fontes;
 **sem** coordenadas usa o arquivo geoespacial enviado no mesmo turno (`source` fica `geo_input`); latitude
-sem longitude é erro. O `source` opcional (só com coordenadas) restringe a busca àquela chave de fonte,
-mesmo que ela não esteja habilitada; uma chave não registrada é erro. Os pinos de localização do WhatsApp o
+sem longitude é erro. O `source` opcional (só com coordenadas) restringe a busca àquela chave de fonte.
+A ferramenta só aceita chaves de `property_sources` (habilitadas) ou a fonte configurada em
+`whatsapp.location_pin`; qualquer outra devolve `{"error": ...}` listando as permitidas, então o modelo não
+alcança uma fonte que você não habilitou. `FeatureManager.create(source=...)` em Python não é filtrado: aceita
+qualquer chave registrada, habilitada ou não; uma chave não registrada é erro. Os pinos de localização do WhatsApp o
 usam, veja [Canais](/pt/guide/channels#pinos-de-localizacao). `update_feature` com `use_geo_input=True` troca a geometria pelo polígono desse
 arquivo. As ferramentas devolvem JSON compacto (id, tipo, nome, atributos, fonte, `area_ha`, tipo da
 geometria, bbox, número de vértices; nunca a geometria completa) ou `{"error": "..."}`; nunca levantam exceção.

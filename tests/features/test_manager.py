@@ -400,7 +400,8 @@ def test_source_restriction_does_not_fall_through_to_other_sources():
         make(a, b).create("farm", attributes={"owner_name": "Ana"}, latitude=-16.6, longitude=-49.2, source="b")
 
 
-def test_source_registered_but_not_enabled_is_still_queried(monkeypatch):
+def test_python_api_queries_any_registered_source_even_if_not_enabled(monkeypatch):
+    # The manager is code-level API: the allowlist for the model lives in the create_feature tool.
     from semente.property_sources import register_source
 
     hook = feature_source("extra", register=False)(lambda lat, lon: OTHER)

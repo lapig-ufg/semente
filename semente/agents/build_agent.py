@@ -183,7 +183,15 @@ def _with_features(spec: AgentSpec, manifest) -> AgentSpec:
 
     manager = configure(manifest)
     snippet = manager.describe()
-    crud_tools = feature_tools(manager)
+    def allowed_sources() -> list[str]:
+        """Enabled property sources, plus the WhatsApp location pin's own source (it is configured, not model-chosen)."""
+        from semente.property_sources import enabled_keys
+
+        keys = list(enabled_keys(manifest))
+        pin = ((getattr(manifest, "whatsapp", None) or {}).get("location_pin") or {}).get("source")
+        return keys + [pin] if pin and pin not in keys else keys
+
+    crud_tools = feature_tools(manager, allowed_sources)
 
     orig_instructions = spec.instructions
 

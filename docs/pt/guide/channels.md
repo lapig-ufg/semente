@@ -108,8 +108,9 @@ O que acontece com um pino:
    `feature_type`, as coordenadas e `source="plots"`. O agente passa por todo o pipeline do
    harness (aceite dos termos, gates de onboarding, guardrails, histórico); o canal não cria
    feições por conta própria.
-2. `create_feature` com `source` consulta **somente essa fonte** pelo polígono no ponto, mesmo
-   que ela não esteja em `property_sources`.
+2. `create_feature` com `source` consulta **somente essa fonte** pelo polígono no ponto.
+   A fonte do pino é permitida mesmo fora de `property_sources`; para qualquer outra fonte a ferramenta
+   só aceita as que estão habilitadas lá.
 
 Validado na inicialização (`build_app` lança um `ValueError` com o motivo caso contrário):
 

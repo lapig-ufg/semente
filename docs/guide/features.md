@@ -107,7 +107,10 @@ In app code, `configure(manifest)` builds the process-wide manager from the mani
 - `id=` is optional (default: a random hex id, at most 64 characters). Reusing an id
   raises `DuplicateFeatureError`, also under concurrent creates.
 - Give either `geometry` or **both** `latitude` and `longitude`; latitude without longitude is an error. The optional `source` (only with coordinates) restricts the lookup to that one
-source key, even if it is not enabled; an unregistered key is an error. WhatsApp location pins use it, see
+source key. The tool only accepts keys in `property_sources` (enabled) or the source configured in
+`whatsapp.location_pin`; any other key returns `{"error": ...}` listing the allowed ones, so the model cannot
+reach a source you did not enable. `FeatureManager.create(source=...)` in Python is not filtered: it accepts any
+registered key, enabled or not; an unregistered key is an error. WhatsApp location pins use it, see
 [Channels](/guide/channels#location-pins).
   Coordinates must be numbers within -90..90 / -180..180 (`FeatureValidationError` otherwise).
 - In `update`, a `None` attribute value resets it to its default (or leaves an optional attribute

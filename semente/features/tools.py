@@ -64,14 +64,27 @@ def _geo_geometry(run_context) -> dict:
     return geometry_from_geo_input(geo.geojson)
 
 
-def feature_tools(manager: FeatureManager) -> list[Tool]:
-    """The five CRUD tools bound to ``manager``; the owner is always the calling user."""
+def feature_tools(manager: FeatureManager, allowed_sources: Optional[Callable[[], list[str]]] = None) -> list[Tool]:
+    """The five CRUD tools bound to ``manager``; the owner is always the calling user.
+
+    ``allowed_sources`` returns the source keys the model may name in ``create_feature(source=...)``; a key
+    outside it is an error for the model. ``None`` means unrestricted (the Python API of the manager always is).
+    """
+
+    def check_source(source: str) -> None:
+        if source and allowed_sources is not None:
+            allowed = list(allowed_sources())
+            if source not in allowed:
+                raise FeatureValidationError(
+                    f"source {source!r} is not allowed (allowed: {', '.join(allowed) or 'none'})")
 
     @tool(description=get_tool_description("feature_tools", "create_feature"))
     def create_feature(run_context, feature_type: str, name: str = "", attributes_json: str = "{}",
                        latitude: Optional[float] = None, longitude: Optional[float] = None,
                        source: str = "") -> str:
         def run():
+            if latitude is not None or longitude is not None:
+                check_source(source)
             location = ({"latitude": latitude, "longitude": longitude, "source": source or None}
                          if latitude is not None or longitude is not None
                          else {"geometry": _geo_geometry(run_context), "source": "geo_input"})
