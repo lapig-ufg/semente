@@ -12,6 +12,7 @@ from typing import List, Optional
 from fastapi.routing import APIRouter
 
 from semente.channels.base import Channel
+from semente.channels.messaging.whatsapp.location import LocationPin, resolve_location_pin
 from semente.channels.messaging.whatsapp.router import attach_routes
 
 
@@ -31,7 +32,12 @@ class Whatsapp(Channel):
         media_timeout: int = 30,
         enable_encryption: bool = False,
         encryption_key: Optional[str] = None,
+        location_source: Optional[str] = None,
+        location_feature_type: Optional[str] = None,
     ):
+        """``location_source`` / ``location_feature_type`` make a location pin register a feature of that
+        type through that ``FeatureSource`` key; they override the manifest's ``whatsapp.location_pin``.
+        Without either, a pin keeps the default behavior."""
         self.agent = agent
         self.prefix = prefix
         self.tags = tags or ["Whatsapp"]
@@ -42,6 +48,9 @@ class Whatsapp(Channel):
         self.verify_token = verify_token
         self.media_timeout = media_timeout
         self.enable_encryption = enable_encryption
+        self.location_source = location_source
+        self.location_feature_type = location_feature_type
+        self._location_pin: Optional[LocationPin] = None
 
         self._encryption_key: Optional[bytes] = None
         if enable_encryption:
@@ -58,12 +67,23 @@ class Whatsapp(Channel):
         """Bind the harness (when not supplied) and mount the webhook router."""
         if self.agent is None:
             self.agent = harness
+        configured = (getattr(manifest, "whatsapp", None) or {}).get("location_pin") or {}
+        # The constructor argument wins over the manifest, key by key.
+        self._location_pin = resolve_location_pin(
+            self.location_source or configured.get("source"),
+            self.location_feature_type or configured.get("feature_type"),
+            manifest,
+        )
         app.include_router(self.get_router())
 
     def get_router(self) -> APIRouter:
         if self.agent is None:
             raise ValueError("Whatsapp is not bound to a harness (pass agent= or mount it via build_app).")
         router = APIRouter(prefix=self.prefix, tags=self.tags)
+        location_pin = self._location_pin
+        if location_pin is None and self.location_source:
+            # Called directly (not through mount): there is no manifest to check against.
+            location_pin = resolve_location_pin(self.location_source, self.location_feature_type, None)
         return attach_routes(
             router=router,
             agent=self.agent,
@@ -75,4 +95,5 @@ class Whatsapp(Channel):
             media_timeout=self.media_timeout,
             enable_encryption=self.enable_encryption,
             encryption_key=self._encryption_key,
+            location_pin=location_pin,
         )

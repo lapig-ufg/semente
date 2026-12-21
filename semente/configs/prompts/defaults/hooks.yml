@@ -23,3 +23,13 @@ tool_hooks:
   # validate_rate_limit_hook: external integration failure prefix.
   media_integration_error: |
     External integration error: Failed to run {function_name}. Detail: {error}
+
+whatsapp:
+  # Location pin with no FeatureSource configured (placeholders: latitude, longitude).
+  location_pin_default: "I want to register my property at coordinates Lat: {latitude} Long: {longitude}."
+  # Location pin with whatsapp.location_pin configured (placeholders: latitude, longitude,
+  # feature_type, feature_description, source).
+  location_pin_feature: |
+    I sent a location pin at Lat: {latitude} Long: {longitude}. Register it as a new
+    "{feature_type}" ({feature_description}): call create_feature with feature_type="{feature_type}",
+    latitude={latitude}, longitude={longitude} and source="{source}".

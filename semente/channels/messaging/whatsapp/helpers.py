@@ -7,6 +7,7 @@ from typing import Any, List, Optional, Tuple, Union
 
 import httpx
 
+from semente.channels.messaging.whatsapp.location import LocationPin, location_text
 from semente.logging import log_debug, log_error, log_info, log_warning
 
 from semente.gates.policy.guardrails import (
@@ -122,7 +123,7 @@ class MessageContent:
         self.text, self.redacted_types = result.text, result.removed
 
 
-def extract_message_content(message: dict) -> Optional[MessageContent]:
+def extract_message_content(message: dict, location_pin: Optional[LocationPin] = None) -> Optional[MessageContent]:
     # Masking: this log runs before redaction, with the raw Meta payload.
     log_info(mask_text(str(message)))
     msg_type = message.get("type")
@@ -136,9 +137,7 @@ def extract_message_content(message: dict) -> Optional[MessageContent]:
         latitude = message['location']['latitude']
         longitude = message['location']['longitude']
         log_info(f"Lat: {latitude} Long: {longitude}")
-        return MessageContent(
-            text=f"I want to register my property at coordinates Lat: {latitude} Long: {longitude}.",
-        )
+        return MessageContent(text=location_text(latitude, longitude, location_pin))
 
     if msg_type == "image":
         return MessageContent(

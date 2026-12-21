@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 from semente.logging import log_debug, log_error, log_info, log_warning, short
 
 from semente.async_utils import arun_harness
+from semente.channels.messaging.whatsapp.location import LocationPin
 from semente.channels.messaging.whatsapp.security import validate_webhook_signature
 from semente.channels.messaging.whatsapp.helpers import (
     WhatsAppConfig,
@@ -141,6 +142,7 @@ def attach_routes(
     media_timeout: int = 30,
     enable_encryption: bool = False,
     encryption_key: Optional[bytes] = None,
+    location_pin: Optional[LocationPin] = None,
 ) -> APIRouter:
     if agent is None:
         raise ValueError("An agent must be provided.")
@@ -242,7 +244,7 @@ def attach_routes(
             message_id = message.get("id")
             await typing_indicator_async(message_id, config)
 
-            parsed = extract_message_content(message)
+            parsed = extract_message_content(message, location_pin)
             if parsed is None:
                 msg_type = message.get("type", "unknown")
                 # "unsupported" is WhatsApp's label for stickers and other rich types
