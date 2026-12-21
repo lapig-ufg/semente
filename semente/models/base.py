@@ -57,7 +57,21 @@ class ModelProvider:
         }.get(engine)
         if hook is None:
             raise UnsupportedEngineError(self.name, engine)
-        return hook(spec)
+        return self._checked(engine, hook(spec))
+
+    def _checked(self, engine: str, built: Any) -> Any:
+        """A hook must return a usable model; None or the wrong type fails here, not silently later."""
+        if built is None:
+            raise TypeError(f"model provider {self.name!r}: for_{engine} returned None; it must return a model")
+        if engine == "bare":
+            from semente.backends.bare.providers import Provider
+
+            if not isinstance(built, Provider):
+                raise TypeError(
+                    f"model provider {self.name!r}: for_bare must return a bare Provider, "
+                    f"got {type(built).__name__}"
+                )
+        return built
 
     def for_agno(self, spec: ModelSpec) -> Any:
         raise UnsupportedEngineError(self.name, "agno")

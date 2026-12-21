@@ -4,12 +4,23 @@ import types
 import pytest
 
 from semente.backends.base import ModelSpec
+from semente.backends.bare.providers import GenerateResult, Provider
 from semente.models import (
     GoogleProvider,
     ModelProvider,
     OllamaProvider,
     UnsupportedEngineError,
 )
+
+
+class _Stub(Provider):
+    name = "stub"
+
+    def __init__(self, model_id):
+        self.model_id = model_id
+
+    def generate(self, system, message=None, model_id=None, tools=None, history=None, media=None):
+        return GenerateResult(text="")
 
 
 class Recorder(ModelProvider):
@@ -19,7 +30,7 @@ class Recorder(ModelProvider):
         return ("agno", spec.model_id)
 
     def for_bare(self, spec):
-        return ("bare", spec.model_id)
+        return _Stub(spec.model_id)
 
     def for_adk(self, spec):
         return ("adk", spec.model_id)
@@ -29,7 +40,7 @@ def test_build_dispatches_to_engine_hook():
     spec = ModelSpec("rec", "m")
     p = Recorder()
     assert p.build("agno", spec) == ("agno", "m")
-    assert p.build("bare", spec) == ("bare", "m")
+    assert p.build("bare", spec).model_id == "m"
     assert p.build("adk", spec) == ("adk", "m")
 
 
@@ -78,3 +89,47 @@ def test_ollama_agno_with_fake_module(monkeypatch):
     monkeypatch.setitem(sys.modules, "agno.models.ollama", mod)
     OllamaProvider().build("agno", ModelSpec("ollama", "gemma"))
     assert seen["id"] == "gemma"
+
+
+@pytest.mark.parametrize("engine", ["agno", "bare", "adk"])
+def test_hook_returning_none_is_a_clear_error(engine):
+    class ReturnsNone(ModelProvider):
+        name = "nada"
+
+        def for_agno(self, spec):
+            return None
+
+        for_bare = for_adk = for_agno
+
+    with pytest.raises(TypeError, match=rf"'nada'.*for_{engine} returned None"):
+        ReturnsNone().build(engine, ModelSpec("nada", "m"))
+
+
+@pytest.mark.parametrize("wrong", ["a string", 3, object()])
+def test_for_bare_must_return_a_bare_provider(wrong):
+    class Wrong(ModelProvider):
+        name = "wrong"
+
+        def for_bare(self, spec):
+            return wrong
+
+    with pytest.raises(TypeError, match=r"'wrong'.*for_bare must return a bare Provider"):
+        Wrong().build("bare", ModelSpec("wrong", "m"))
+
+
+def test_bad_for_bare_fails_at_agent_build_instead_of_calling_gemini():
+    from semente.agents.build_agent import build_agent
+    from semente.domain import DomainSpec
+    from semente.manifest import Manifest
+    from semente.models import register_provider
+
+    class Wrong(ModelProvider):
+        name = "wrong"
+
+        def for_bare(self, spec):
+            return "not a provider"
+
+    register_provider(Wrong)
+    manifest = Manifest(name="t", engine="bare", models={"primary": {"provider": "wrong", "id": "m"}})
+    with pytest.raises(TypeError, match="for_bare must return a bare Provider"):
+        build_agent(DomainSpec(name="t"), manifest)
