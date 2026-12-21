@@ -130,11 +130,24 @@ source). Coordinates are checked before they reach the agent: they must be finit
 your configuration and your localized texts with no webhook, Valkey or Meta account:
 
 ```python
+import importlib
+import sys
+
+sys.path.insert(0, ".")  # run it from the app directory (the one with semente.yaml)
+
 from semente.channels.messaging.whatsapp.helpers import extract_message_content
 from semente.channels.messaging.whatsapp.location import resolve_location_pin, validate_location_texts
+from semente.configs.prompts import set_prompts_dir
+from semente.features import configure
 from semente.manifest import Manifest
 
 manifest = Manifest.load("semente.yaml")
+importlib.import_module(manifest.domain_module)  # registers your FeatureSources
+configure(manifest)  # registers the geo_files sources, such as `plots`
+prompts = manifest.prompts_dir or (f"prompts/{manifest.language}" if manifest.language != "en" else None)
+if prompts:
+    set_prompts_dir(prompts)  # use the app's language texts, as the harness does
+
 validate_location_texts()  # the hooks.yml templates only use valid placeholders
 pin_cfg = manifest.whatsapp["location_pin"]
 pin = resolve_location_pin(pin_cfg["source"], pin_cfg.get("feature_type"), manifest)
@@ -143,13 +156,22 @@ message = {"type": "location", "location": {"latitude": -16.6, "longitude": -49.
 print(extract_message_content(message, pin).text)
 ```
 
+The recipe loads the manifest's domain and geo files first (a `geo_files` source such as `plots` only exists
+after `configure(manifest)`), and selects the app's language texts, so a `language: pt` app prints its
+localized text.
+
+Passing `Whatsapp(location_source=...)` to `build_app(channels=[...])` only takes effect when `whatsapp` is
+also listed under `channels:` in `semente.yaml`; otherwise the channel stays inert and `build_app` logs a warning.
+
 To exercise the real webhook locally (`curl` against `/whatsapp/webhook`), set
 `WHATSAPP_SKIP_SIGNATURE_VALIDATION=true`; it disables the signature check, so use it only on your machine.
 The webhook also needs Valkey/Redis for debouncing.
 
 Placeholders available in the pin texts: `location_pin_default` accepts `{latitude}` and `{longitude}`;
 `location_pin_feature` accepts `{latitude}`, `{longitude}`, `{feature_type}`, `{feature_description}` and
-`{source}`. Anything else (or attribute access such as `{latitude.x}`) makes startup fail with the list of valid ones.
+`{source}`. Format specs are allowed (`{latitude:.4f}`, `{longitude:>10}`) and `{{`/`}}` escape braces. Anything
+else (an unknown name, `{}`, `{0}`, or attribute access such as `{latitude.x}`) makes startup fail with the list
+of valid ones.
 
 The texts live in the `whatsapp` group of [`hooks.yml`](/guide/prompts#hooks-yml), so they can be
 localized. For example, in `prompts/pt/hooks.yml`:

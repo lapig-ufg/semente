@@ -153,6 +153,11 @@ latitude without longitude is an error. `update_feature` with `use_geo_input=Tru
 with that file's polygon. Tools return compact JSON (id, type, name, attributes, source, `area_ha`,
 geometry type, bbox, vertex count; never the full geometry) or `{"error": "..."}`; they never raise.
 
+The restriction lives in `feature_tools(manager, allowed_sources=None)`: `allowed_sources` is an optional callable
+returning the keys the model may name. `build_agent` passes the enabled sources plus the WhatsApp pin's effective
+source (the `Whatsapp(...)` argument over the manifest block). Calling `feature_tools(manager)` yourself, as in
+the recipe below, is unrestricted.
+
 Tools scope everything to `run_context.user_id` and **fail closed**: when the channel provides no
 `user_id`, every tool returns an error instead of acting on all users' features. Make sure your channel
 identifies the user.

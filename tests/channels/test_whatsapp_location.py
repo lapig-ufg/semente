@@ -438,3 +438,23 @@ def test_still_rejected(tmp_path, template):
     with pytest.raises(ValueError, match=r"valid placeholders: latitude, longitude") as exc:
         validate_location_texts()
     assert "placeholder(s) ;" not in str(exc.value)  # an empty name is reported as "{}"
+
+
+def test_ctor_location_source_on_a_channel_that_is_not_enabled_warns(tmp_path, monkeypatch, whatsapp_env):
+    import semente.build as build_module
+
+    register_plots()
+    patch_harness(monkeypatch)
+    warnings = []
+    monkeypatch.setattr(build_module, "log_warning", warnings.append)
+    path = write_manifest(tmp_path)
+    data = yaml.safe_load(path.read_text())
+    data["channels"] = ["streamlit"]  # "whatsapp" missing
+    path.write_text(yaml.safe_dump(data))
+    channel = Whatsapp(location_source="plots", location_feature_type="farm")
+    build_app(path, channels=[channel], interfaces=[])
+    assert channel._location_pin is None  # inert, as documented
+    assert any("whatsapp" in w and "inert" in w for w in warnings)
+    warnings.clear()
+    build_app(path, channels=[Whatsapp()], interfaces=[])
+    assert not warnings

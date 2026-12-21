@@ -162,6 +162,12 @@ As ferramentas restringem tudo a `run_context.user_id` e **falham fechadas**: qu
 `user_id`, toda ferramenta devolve erro em vez de agir sobre as feições de todos os usuários. Garanta que o
 seu canal identifique o usuário.
 
+
+A restrição está em `feature_tools(manager, allowed_sources=None)`: `allowed_sources` é um callable opcional que
+devolve as chaves que o modelo pode citar. O `build_agent` passa as fontes habilitadas mais a fonte efetiva do
+pino do WhatsApp (o argumento de `Whatsapp(...)` sobre o bloco do manifesto). Chamar `feature_tools(manager)`
+você mesmo, como na receita abaixo, é irrestrito.
+
 ### Testando as ferramentas sem LLM
 
 ```python

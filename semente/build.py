@@ -41,7 +41,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from semente.components import select_enabled, with_builtins
-from semente.logging import log_debug, log_info
+from semente.logging import log_debug, log_info, log_warning
 
 if TYPE_CHECKING:
     from semente.channels.base import Channel
@@ -134,6 +134,11 @@ def build_app(
     for channel in registered_channels:
         if channel.type not in enabled_channels:
             log_debug(f"channel registered but disabled: {channel.type}")
+            if getattr(channel, "location_source", None):
+                log_warning(
+                    f"channel {channel.type!r} has location_source={channel.location_source!r} but is not enabled "
+                    f"(add {channel.type!r} to channels: in semente.yaml); the location pin setting is inert"
+                )
             continue
         channel.mount(app, harness=harness, manifest=manifest)
         mounted_channels.append(channel.type)

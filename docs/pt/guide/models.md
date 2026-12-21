@@ -52,9 +52,10 @@ Sem bloco `models` e sem fallback não-Google no ambiente, o comportamento não 
 
 Herde de `ModelProvider`, defina `name` e implemente o gancho de cada engine
 desejada. Este exemplo é um provedor para a engine `bare` (não precisa de
-biblioteca de fornecedor e roda offline):
+biblioteca de fornecedor e roda offline). Salve como `domain/upper.py` no seu app:
 
 ```python
+# domain/upper.py
 from semente.backends.bare.providers import GenerateResult, Provider
 from semente.models import ModelProvider
 
@@ -105,10 +106,17 @@ da construção dos agentes:
 
 ```python
 # domain/__init__.py
+from semente.domain import DomainSpec
 from semente.models import register_provider
 
+from .upper import UpperProvider
+
 register_provider(UpperProvider)
+domain_spec = DomainSpec(name="shout")
 ```
+
+O app precisa desse `domain/__init__.py` (o `domain_module` do manifesto, padrão `domain`) expondo um
+`domain_spec`, mesmo que ele não declare mais nada.
 
 O registro é **global ao processo**: `build_app(providers=[...])` e `register_provider(...)` escrevem nele,
 então um provedor com o mesmo `name` substitui o anterior (é também assim que se substitui um nativo) e
@@ -213,6 +221,8 @@ class ByUser(ComplexityEvaluator):
     routes = ("heavy",)  # rotas que pode devolver além de "primary"; conferidas na inicialização
 
     def __init__(self, vip_users=()):
+        if isinstance(vip_users, str) or not all(isinstance(u, str) for u in vip_users):
+            raise ValueError("vip_users must be a list of strings")  # uma string viraria um conjunto de letras
         self.vip_users = set(vip_users)
 
     def evaluate(self, ctx: RoutingContext) -> str:
@@ -231,6 +241,10 @@ models:
 O harness chama `evaluate` no caminho síncrono (`run`) e `aevaluate` no assíncrono (`arun`), que é o que os
 canais usam. Um avaliador que sobrescreve só um deles roteia os dois caminhos de forma diferente. Implemente
 `evaluate` e deixe `aevaluate` herdar, ou implemente os dois com a mesma regra (o exemplo com LLM abaixo faz isso).
+
+Valide suas opções no `__init__`: elas vêm direto do YAML, então `vip_users: ana` (uma string, não uma lista)
+viraria em silêncio um conjunto de letras. Um `ValueError` levantado ali é reportado com o prefixo
+`models.router.options`.
 
 `RoutingContext` é somente leitura: `text`, `images`, `audio`, `files`
 (contagens), `has_geo`, `session_state`, `user_id` e `input` (o `AgentInput`

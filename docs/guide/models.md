@@ -50,9 +50,10 @@ model comes from the `PRIMARY_MODEL_*` env vars on agno, and from the engine def
 
 Subclass `ModelProvider`, set `name`, and implement the hook of each engine you
 want. This example is a provider for the `bare` engine (it needs no vendor
-library and runs offline):
+library and runs offline). Save it as `domain/upper.py` in your app:
 
 ```python
+# domain/upper.py
 from semente.backends.bare.providers import GenerateResult, Provider
 from semente.models import ModelProvider
 
@@ -103,10 +104,17 @@ agents are built:
 
 ```python
 # domain/__init__.py
+from semente.domain import DomainSpec
 from semente.models import register_provider
 
+from .upper import UpperProvider
+
 register_provider(UpperProvider)
+domain_spec = DomainSpec(name="shout")
 ```
+
+The app needs this `domain/__init__.py` (the manifest's `domain_module`, default `domain`) exposing a
+`domain_spec`, even when it declares nothing else.
 
 The registry is **global to the process**: `build_app(providers=[...])` and `register_provider(...)` write
 to it, so a provider with the same `name` replaces the previous one (this is also how you replace a
@@ -208,6 +216,8 @@ class ByUser(ComplexityEvaluator):
     routes = ("heavy",)  # routes it may return besides "primary"; checked at startup
 
     def __init__(self, vip_users=()):
+        if isinstance(vip_users, str) or not all(isinstance(u, str) for u in vip_users):
+            raise ValueError("vip_users must be a list of strings")  # a bare string would become a set of letters
         self.vip_users = set(vip_users)
 
     def evaluate(self, ctx: RoutingContext) -> str:
@@ -226,6 +236,10 @@ models:
 The harness calls `evaluate` on the sync path (`run`) and `aevaluate` on the async path (`arun`), which is what
 channels use. An evaluator that overrides only one of them would route the two paths differently. Implement
 `evaluate` and let `aevaluate` inherit it, or implement both with the same rule (the LLM-based example below does).
+
+Validate your options in `__init__`: they come straight from the YAML, so `vip_users: ana` (a string, not a
+list) would otherwise silently become a set of letters. A `ValueError` raised there is reported with the
+`models.router.options` prefix.
 
 `RoutingContext` is read-only: `text`, `images`, `audio`, `files` (counts),
 `has_geo`, `session_state`, `user_id`, and `input` (the full `AgentInput`).
