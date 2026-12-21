@@ -155,6 +155,25 @@ models:
   fallback: { provider: ollama, id: gemma4:31b-cloud }
 ```
 
+Chaves opcionais por modelo e dentro de `models`:
+
+| Chave | Significado |
+|---|---|
+| `models.<primary\|fallback>.thinking` | `off`, `minimal`, `low`, `medium`, `high` ou um orçamento inteiro de tokens |
+| `models.routes.<nome>` | Modelo extra nomeado (`provider`, `id`, `thinking` opcional); liga o roteamento |
+| `models.router.evaluator` / `.options` | Qual avaliador registrado escolhe a rota, e suas opções |
+
+```yaml
+models:
+  primary: { provider: google, id: gemini-3.5-flash-lite }
+  routes:
+    heavy: { provider: google, id: gemini-3.5-pro, thinking: high }
+  router: { evaluator: heuristic, options: { min_chars: 500 } }
+```
+
+Veja [Modelos](/pt/guide/models#roteamento-modelo-leve-e-modelo-pesado) para a
+semântica. Valores inválidos falham quando o manifesto carrega.
+
 `provider` aceita qualquer nome registrado, não só `google` e `ollama`; veja
 [Modelos](/pt/guide/models#provedores) para escrever e registrar o seu.
 

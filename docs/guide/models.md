@@ -113,3 +113,170 @@ ValueError: models.primary: unknown model provider 'upper' (available: google, o
 `semente provider primary <name>` accepts custom names too (with a warning,
 because it can only write the manifest). `semente provider key` only works for
 the built-ins, since their key names are known.
+
+## Routing: light and heavy models
+
+By default one model answers every turn. With routing, an **evaluator** looks at
+each turn and picks a model: a light, fast, cheap one for simple messages, and
+a bigger one (with thinking) for complex requests. This saves tokens without
+hurting the hard cases.
+
+```yaml
+models:
+  primary: { provider: google, id: gemini-3.5-flash-lite }      # the light/default route
+  fallback: { provider: ollama, id: gemma4:31b-cloud }          # optional, unchanged
+  routes:                                                       # routing is ON when non-empty
+    heavy: { provider: google, id: gemini-3.5-pro, thinking: high }
+  router:                                                       # optional
+    evaluator: heuristic        # a registered evaluator name (default: heuristic)
+    options: { min_chars: 500 } # keyword arguments for the evaluator
+```
+
+- `primary` is the **default route**. `routes.<name>` adds named models; the
+  conventional heavy route is `heavy`. Names are lowercase (`[a-z][a-z0-9_]*`)
+  and cannot be `primary` or `fallback`. Each route needs `provider` and `id`.
+- The evaluator returns a route **name**, so you can have more than two models.
+- Without `models.routes`, nothing changes: no router is built.
+- **Fallback composes per route**: when `models.fallback` exists, every route is
+  wrapped in it, so a failing heavy model retries on the fallback.
+- **Scope**: only the main agent is routed. The welcoming agent and the
+  sub-agents (summary, persona, feedback, media) keep their own models.
+- If the evaluator raises or returns a route that is not declared, the turn goes
+  to `primary` and a warning is logged. A routing problem never fails a turn.
+- The chosen route is added to the turn metrics (`turn.metrics["route"]` and
+  `turn.metrics["route_model"]`) and logged at INFO, so you can tune it.
+- Misconfiguration fails at startup: an evaluator that needs a route you did not
+  declare, an unknown evaluator name, or invalid `router.options`.
+
+A complete offline example (custom provider plus custom evaluator, runnable with
+no network) is in `examples/model-routing`:
+
+```bash
+cd examples/model-routing && python demo.py
+```
+
+### The default evaluator
+
+`heuristic` is deterministic, offline and free: no LLM call, no latency. A turn
+goes to `heavy` when any of these is true, otherwise to `primary`:
+
+- the text has at least `min_chars` characters (default `500`);
+- the text contains a heavy keyword (English and Portuguese: "analyze",
+  "compare", "step by step", "calcule", "passo a passo", ...). Matching ignores
+  case and accents and is a substring test;
+- the turn has files attached (`heavy_on_files`, default on);
+- the turn carries a geo payload (`heavy_on_geo`, default on).
+
+| Option | Default | Meaning |
+|---|---|---|
+| `route` | `heavy` | Route name returned for complex turns |
+| `min_chars` | `500` | Length threshold (int > 0) |
+| `keywords` | built-in list | Replaces the keyword list (`[]` disables the rule) |
+| `extra_keywords` | `[]` | Adds to the keyword list |
+| `heavy_on_files` | `true` | Files escalate |
+| `heavy_on_geo` | `true` | Geo input escalates |
+
+The `fixed` evaluator always returns one route (`options: { route: heavy }`);
+use it to test the heavy model or run an A/B.
+
+### Custom evaluator
+
+Subclass `ComplexityEvaluator`, return a route name, and register it with
+`@complexity_evaluator` in your domain package (it is imported before agents are
+built):
+
+```python
+from semente.models import ComplexityEvaluator, RoutingContext, complexity_evaluator
+
+
+@complexity_evaluator("by_user")
+class ByUser(ComplexityEvaluator):
+    routes = ("heavy",)  # routes it may return besides "primary"; checked at startup
+
+    def __init__(self, vip_users=()):
+        self.vip_users = set(vip_users)
+
+    def evaluate(self, ctx: RoutingContext) -> str:
+        return "heavy" if ctx.user_id in self.vip_users else "primary"
+```
+
+```yaml
+models:
+  routes:
+    heavy: { provider: google, id: gemini-3.5-pro }
+  router:
+    evaluator: by_user
+    options: { vip_users: [ana, bruno] }
+```
+
+`RoutingContext` is read-only: `text`, `images`, `audio`, `files` (counts),
+`has_geo`, `session_state`, `user_id`, and `input` (the full `AgentInput`).
+Override `aevaluate` for async work; the default calls `evaluate`.
+
+### LLM-based evaluator (extension)
+
+An LLM can judge complexity better than rules, at the price of an extra call on
+every turn (cost and latency, which partly defeats the point). Semente does not
+ship one; this is a starting point. It keeps the heuristic as a fallback when
+the judge fails:
+
+```python
+from semente.async_utils import arun_agent
+from semente.backends.base import AgentInput, AgentSpec, ModelSpec
+from semente.backends.registry import get_backend
+from semente.models import ComplexityEvaluator, HeuristicEvaluator, complexity_evaluator
+
+JUDGE = "Reply with exactly one word: heavy if the request needs deep reasoning, else primary."
+
+
+@complexity_evaluator("llm")
+class LlmEvaluator(ComplexityEvaluator):
+    routes = ("heavy",)
+
+    def __init__(self, provider="google", id="gemini-3.5-flash-lite"):
+        spec = AgentSpec(name="router", instructions=lambda ctx: JUDGE,
+                         model=ModelSpec(provider, id))
+        self._judge = get_backend().build_agent(spec)
+        self._heuristic = HeuristicEvaluator()
+
+    @staticmethod
+    def _parse(text: str) -> str:
+        return "heavy" if "heavy" in text.lower() else "primary"
+
+    def evaluate(self, ctx):
+        try:
+            return self._parse(self._judge.run(AgentInput(text=ctx.text)).content)
+        except Exception:
+            return self._heuristic.evaluate(ctx)
+
+    async def aevaluate(self, ctx):
+        try:
+            turn = await arun_agent(self._judge, AgentInput(text=ctx.text))
+            return self._parse(turn.content)
+        except Exception:
+            return self._heuristic.evaluate(ctx)
+```
+
+## Thinking
+
+`thinking` is set per model (`primary`, `fallback` or any route). Omitted, the
+model is left untouched, which is today's behavior.
+
+| Value | Meaning |
+|---|---|
+| `off` | Disable thinking (Gemini: budget 0; Ollama: `think=false`) |
+| `minimal`, `low`, `medium`, `high` | Thinking level (Gemini 3.x: `thinking_level`; Ollama: `think=true`) |
+| an integer `>= 0` | Token budget (Gemini 2.5: `thinking_budget`; Ollama: `0` is off, else on) |
+
+`true`/`false` and negative numbers are rejected when the manifest loads.
+
+| Engine | Provider | Applied as |
+|---|---|---|
+| agno | `google` | `thinking_level` or `thinking_budget` on the Gemini model |
+| agno | `ollama` | `request_params={"think": ...}` |
+| bare | `google` | `ThinkingConfig` on every request (sync and async) |
+| adk | any | **Not applied**; a warning is logged at startup |
+
+Matching the value to the model generation is your responsibility: Gemini 2.5
+takes a budget, Gemini 3.x takes a level. If the API rejects it, the error goes
+through the fallback when one is configured.

@@ -153,6 +153,25 @@ models:
   fallback: { provider: ollama, id: gemma4:31b-cloud }
 ```
 
+Optional keys per model entry and under `models`:
+
+| Key | Meaning |
+|---|---|
+| `models.<primary\|fallback>.thinking` | `off`, `minimal`, `low`, `medium`, `high` or an int token budget |
+| `models.routes.<name>` | Extra named model (`provider`, `id`, optional `thinking`); turns routing on |
+| `models.router.evaluator` / `.options` | Which registered evaluator picks the route, and its options |
+
+```yaml
+models:
+  primary: { provider: google, id: gemini-3.5-flash-lite }
+  routes:
+    heavy: { provider: google, id: gemini-3.5-pro, thinking: high }
+  router: { evaluator: heuristic, options: { min_chars: 500 } }
+```
+
+See [Models](/guide/models#routing-light-and-heavy-models) for the semantics.
+Invalid values fail when the manifest loads.
+
 `provider` accepts any registered name, not only `google` and `ollama`; see
 [Models](/guide/models#providers) to write and register your own.
 

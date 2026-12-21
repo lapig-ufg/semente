@@ -114,3 +114,175 @@ ValueError: models.primary: unknown model provider 'upper' (available: google, o
 `semente provider primary <nome>` também aceita nomes customizados (com um
 aviso, pois só escreve o manifesto). `semente provider key` só funciona para os
 nativos, porque só deles se conhecem os nomes das chaves.
+
+## Roteamento: modelo leve e modelo pesado
+
+Por padrão um único modelo responde todos os turnos. Com roteamento, um
+**avaliador** olha cada turno e escolhe o modelo: um leve, rápido e barato para
+mensagens simples, e um maior (com thinking) para pedidos complexos. Isso
+economiza tokens sem prejudicar os casos difíceis.
+
+```yaml
+models:
+  primary: { provider: google, id: gemini-3.5-flash-lite }      # a rota leve/padrão
+  fallback: { provider: ollama, id: gemma4:31b-cloud }          # opcional, inalterado
+  routes:                                                       # roteamento LIGADO quando não vazio
+    heavy: { provider: google, id: gemini-3.5-pro, thinking: high }
+  router:                                                       # opcional
+    evaluator: heuristic        # nome de um avaliador registrado (padrão: heuristic)
+    options: { min_chars: 500 } # argumentos nomeados do avaliador
+```
+
+- `primary` é a **rota padrão**. `routes.<nome>` adiciona modelos nomeados; a
+  rota pesada convencional é `heavy`. Nomes são minúsculos (`[a-z][a-z0-9_]*`)
+  e não podem ser `primary` nem `fallback`. Cada rota exige `provider` e `id`.
+- O avaliador devolve o **nome** de uma rota, então é possível ter mais de dois
+  modelos.
+- Sem `models.routes`, nada muda: nenhum roteador é criado.
+- **O fallback compõe por rota**: quando existe `models.fallback`, cada rota é
+  envolvida por ele, então um modelo pesado que falha tenta de novo no fallback.
+- **Escopo**: só o agente principal é roteado. O agente de boas-vindas e os
+  subagentes (resumo, persona, feedback, mídia) mantêm seus próprios modelos.
+- Se o avaliador lançar exceção ou devolver uma rota não declarada, o turno vai
+  para `primary` e um aviso é registrado. Um problema de roteamento nunca
+  derruba um turno.
+- A rota escolhida entra nas métricas do turno (`turn.metrics["route"]` e
+  `turn.metrics["route_model"]`) e é registrada em INFO, para você ajustar.
+- Erros de configuração falham na inicialização: um avaliador que precisa de uma
+  rota não declarada, um nome de avaliador desconhecido ou `router.options`
+  inválido.
+
+Um exemplo completo e offline (provedor customizado mais avaliador customizado,
+sem rede) está em `examples/model-routing`:
+
+```bash
+cd examples/model-routing && python demo.py
+```
+
+### O avaliador padrão
+
+`heuristic` é determinístico, offline e gratuito: sem chamada de LLM, sem
+latência. Um turno vai para `heavy` quando qualquer condição abaixo é verdadeira;
+caso contrário vai para `primary`:
+
+- o texto tem pelo menos `min_chars` caracteres (padrão `500`);
+- o texto contém uma palavra-chave pesada (inglês e português: "analyze",
+  "compare", "step by step", "calcule", "passo a passo", ...). A comparação
+  ignora maiúsculas e acentos e é um teste de substring;
+- o turno tem arquivos anexados (`heavy_on_files`, padrão ligado);
+- o turno carrega um payload geoespacial (`heavy_on_geo`, padrão ligado).
+
+| Opção | Padrão | Significado |
+|---|---|---|
+| `route` | `heavy` | Nome da rota devolvida para turnos complexos |
+| `min_chars` | `500` | Limite de tamanho (int > 0) |
+| `keywords` | lista nativa | Substitui a lista de palavras-chave (`[]` desliga a regra) |
+| `extra_keywords` | `[]` | Acrescenta à lista de palavras-chave |
+| `heavy_on_files` | `true` | Arquivos escalam |
+| `heavy_on_geo` | `true` | Entrada geoespacial escala |
+
+O avaliador `fixed` sempre devolve uma rota (`options: { route: heavy }`); use
+para testar o modelo pesado ou fazer um A/B.
+
+### Avaliador customizado
+
+Herde de `ComplexityEvaluator`, devolva o nome de uma rota e registre com
+`@complexity_evaluator` no pacote do seu domínio (ele é importado antes da
+construção dos agentes):
+
+```python
+from semente.models import ComplexityEvaluator, RoutingContext, complexity_evaluator
+
+
+@complexity_evaluator("by_user")
+class ByUser(ComplexityEvaluator):
+    routes = ("heavy",)  # rotas que pode devolver além de "primary"; conferidas na inicialização
+
+    def __init__(self, vip_users=()):
+        self.vip_users = set(vip_users)
+
+    def evaluate(self, ctx: RoutingContext) -> str:
+        return "heavy" if ctx.user_id in self.vip_users else "primary"
+```
+
+```yaml
+models:
+  routes:
+    heavy: { provider: google, id: gemini-3.5-pro }
+  router:
+    evaluator: by_user
+    options: { vip_users: [ana, bruno] }
+```
+
+`RoutingContext` é somente leitura: `text`, `images`, `audio`, `files`
+(contagens), `has_geo`, `session_state`, `user_id` e `input` (o `AgentInput`
+completo). Sobrescreva `aevaluate` para trabalho assíncrono; o padrão chama
+`evaluate`.
+
+### Avaliador baseado em LLM (extensão)
+
+Um LLM pode julgar a complexidade melhor que regras, ao preço de uma chamada
+extra em todo turno (custo e latência, o que anula parte do objetivo). O Semente
+não inclui um; este é um ponto de partida. Ele mantém a heurística como reserva
+quando o juiz falha:
+
+```python
+from semente.async_utils import arun_agent
+from semente.backends.base import AgentInput, AgentSpec, ModelSpec
+from semente.backends.registry import get_backend
+from semente.models import ComplexityEvaluator, HeuristicEvaluator, complexity_evaluator
+
+JUDGE = "Reply with exactly one word: heavy if the request needs deep reasoning, else primary."
+
+
+@complexity_evaluator("llm")
+class LlmEvaluator(ComplexityEvaluator):
+    routes = ("heavy",)
+
+    def __init__(self, provider="google", id="gemini-3.5-flash-lite"):
+        spec = AgentSpec(name="router", instructions=lambda ctx: JUDGE,
+                         model=ModelSpec(provider, id))
+        self._judge = get_backend().build_agent(spec)
+        self._heuristic = HeuristicEvaluator()
+
+    @staticmethod
+    def _parse(text: str) -> str:
+        return "heavy" if "heavy" in text.lower() else "primary"
+
+    def evaluate(self, ctx):
+        try:
+            return self._parse(self._judge.run(AgentInput(text=ctx.text)).content)
+        except Exception:
+            return self._heuristic.evaluate(ctx)
+
+    async def aevaluate(self, ctx):
+        try:
+            turn = await arun_agent(self._judge, AgentInput(text=ctx.text))
+            return self._parse(turn.content)
+        except Exception:
+            return self._heuristic.evaluate(ctx)
+```
+
+## Thinking
+
+`thinking` é definido por modelo (`primary`, `fallback` ou qualquer rota).
+Omitido, o modelo não é tocado, que é o comportamento de hoje.
+
+| Valor | Significado |
+|---|---|
+| `off` | Desliga o thinking (Gemini: orçamento 0; Ollama: `think=false`) |
+| `minimal`, `low`, `medium`, `high` | Nível de thinking (Gemini 3.x: `thinking_level`; Ollama: `think=true`) |
+| um inteiro `>= 0` | Orçamento de tokens (Gemini 2.5: `thinking_budget`; Ollama: `0` desliga, senão liga) |
+
+`true`/`false` e números negativos são rejeitados quando o manifesto carrega.
+
+| Engine | Provedor | Aplicado como |
+|---|---|---|
+| agno | `google` | `thinking_level` ou `thinking_budget` no modelo Gemini |
+| agno | `ollama` | `request_params={"think": ...}` |
+| bare | `google` | `ThinkingConfig` em toda requisição (sync e async) |
+| adk | qualquer | **Não aplicado**; um aviso é registrado na inicialização |
+
+Casar o valor com a geração do modelo é responsabilidade sua: o Gemini 2.5 usa
+orçamento, o Gemini 3.x usa nível. Se a API rejeitar, o erro passa pelo
+fallback quando há um configurado.
