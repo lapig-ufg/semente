@@ -150,3 +150,23 @@ def test_engine_metrics_objects_become_dicts():
         assert out.metrics == {**expected, "route": "primary", "route_model": "m-light"}
     r, _ = make(metrics=Plain())
     assert "engine_metrics" in r.run(AgentInput(text="hi")).metrics
+
+
+def test_router_keeps_per_model_breakdown_for_the_debug_panel():
+    from agno.metrics import ModelMetrics, RunMetrics
+
+    from semente.channels.ui.streamlit.debug_helpers import extract_metrics
+
+    run = RunMetrics()
+    run.input_tokens, run.output_tokens, run.total_tokens = 5, 2, 7
+    run.details = {"model": [ModelMetrics(id="gemini-x", provider="Gemini", input_tokens=5,
+                                          output_tokens=2, total_tokens=7)]}
+    direct = extract_metrics(run)
+
+    r, _ = make(metrics=run)
+    routed = r.run(AgentInput(text="hi")).metrics
+    flat = extract_metrics(routed)
+    assert flat["model_breakdowns"] == direct["model_breakdowns"]
+    assert flat["model_breakdowns"][0]["model_id"] == "gemini-x"
+    assert flat["model_breakdowns"][0]["input_tokens"] == 5
+    assert flat["total_tokens"] == 7

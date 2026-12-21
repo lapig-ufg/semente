@@ -104,15 +104,17 @@ def extract_metrics(metrics: Any) -> Dict[str, Any]:
         breakdowns: List[Dict[str, Any]] = []
         for model_type, model_metrics_list in details.items():
             for item in model_metrics_list:
+                # Items are objects (agno) or dicts (after the router flattened them).
+                get = item.get if isinstance(item, dict) else lambda k, d=None, _i=item: getattr(_i, k, d)
                 breakdowns.append(
                     {
                         "model_type": model_type,
-                        "model_id": getattr(item, "id", "unknown"),
-                        "provider": getattr(item, "provider", "unknown"),
-                        "input_tokens": getattr(item, "input_tokens", 0),
-                        "output_tokens": getattr(item, "output_tokens", 0),
-                        "total_tokens": getattr(item, "total_tokens", 0),
-                        "cost": getattr(item, "cost", None),
+                        "model_id": get("id", "unknown"),
+                        "provider": get("provider", "unknown"),
+                        "input_tokens": get("input_tokens", 0),
+                        "output_tokens": get("output_tokens", 0),
+                        "total_tokens": get("total_tokens", 0),
+                        "cost": get("cost", None),
                     }
                 )
         result["model_breakdowns"] = breakdowns
