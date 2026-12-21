@@ -256,3 +256,22 @@ def test_unknown_whatsapp_keys_warn(tmp_path, monkeypatch):
     monkeypatch.setattr(manifest_module, "log_warning", warnings.append)
     _load_yaml(tmp_path, {"whatsapp": {"other": 1, "location_pin": {"zzz": "a"}}})
     assert any("'other'" in w for w in warnings) and any("'zzz'" in w for w in warnings)
+
+
+@pytest.mark.parametrize(
+    "body, fragment",
+    [
+        ({"models": {"primry": {"provider": "google", "id": "x"}}}, "'primry' under models"),
+        ({"models": {"primary": {"provider": "google", "id": "x", "foo": 1}}}, "'foo' under models.primary"),
+        ({"models": {"routes": {"heavy": {"provider": "g", "id": "x", "foo": 1}}}}, "'foo' under models.routes.heavy"),
+        ({"whatsapp": {"location_pin": {"foo": "a", "source": "s"}}}, "'foo' under whatsapp.location_pin"),
+        ({"whatsapp": {"location_pin": {"feature_type": "farm"}}}, "feature_type has no effect without"),
+    ],
+)
+def test_typos_and_dead_keys_warn_at_load_without_failing(tmp_path, monkeypatch, body, fragment):
+    import semente.manifest as manifest_module
+
+    warnings = []
+    monkeypatch.setattr(manifest_module, "log_warning", warnings.append)
+    _load_yaml(tmp_path, body)  # must not raise
+    assert any(fragment in w for w in warnings), warnings

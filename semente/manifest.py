@@ -171,6 +171,8 @@ def _parse_whatsapp(value: Any) -> dict[str, Any]:
                 log_warning(f"manifest: unknown key {key!r} under whatsapp.location_pin (ignored)")
             elif item is not None and not (isinstance(item, str) and item.strip()):
                 raise ValueError(f"whatsapp.location_pin.{key} must be a non-empty string")
+    if pin and pin.get("feature_type") and not pin.get("source"):
+        log_warning("manifest: whatsapp.location_pin.feature_type has no effect without whatsapp.location_pin.source")
     return value
 
 
