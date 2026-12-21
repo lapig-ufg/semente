@@ -8,15 +8,21 @@ backend (see ``semente.backends``).
 """
 
 import textwrap
+from dataclasses import replace
 from typing import Any, Callable
 
-from semente.backends.base import AgentSpec, ModelSpec
+from semente.backends.base import AgentSpec, FallbackAgent, ModelSpec
 from semente.backends.registry import get_backend
 from semente.configs.config import config
 from semente.configs.prompts import get_agent_config
 from semente.domain import DomainSpec
-from semente.logging import log_debug
-from semente.models import UnknownProviderError, UnsupportedEngineError
+from semente.logging import log_debug, log_warning
+from semente.models import (
+    RouterAgent,
+    UnknownProviderError,
+    UnsupportedEngineError,
+    get_evaluator,
+)
 from semente.schemas.user_persona import UserPersona
 
 
@@ -106,6 +112,19 @@ def _resolve_fallback_model_spec(manifest) -> ModelSpec | None:
             model_id=config.FALLBACK_MODEL_ID,
         )
     return None
+
+
+def _resolve_route_specs(manifest) -> dict[str, ModelSpec]:
+    """Extra routed models from ``models.routes`` (empty -> routing is off)."""
+    routes = (manifest.models or {}).get("routes") if manifest else None
+    return {
+        name: ModelSpec(
+            provider=entry["provider"],
+            model_id=entry["id"],
+            thinking=entry.get("thinking"),
+        )
+        for name, entry in (routes or {}).items()
+    }
 
 
 def _with_skills(spec: AgentSpec) -> AgentSpec:
@@ -233,18 +252,44 @@ def build_agent(domain_spec: DomainSpec, manifest: Any = None):
         f"skills={'yes' if spec.skills is not None else 'no'} "
         f"knowledge={'yes' if spec.knowledge is not None else 'no'}"
     )
-    primary = _build(backend, spec, "primary")
+    primary_raw = _build(backend, spec, "primary")
 
     fallback_spec = _resolve_fallback_model_spec(manifest)
-    if fallback_spec is None:
+    fallback = None
+    if fallback_spec is not None:
+        log_debug(
+            f"build_agent fallback model={fallback_spec.provider}/{fallback_spec.model_id}"
+        )
+        fallback = _build(backend, replace(spec, model=fallback_spec), "fallback")
+
+    def wrap(agent):
+        return FallbackAgent(agent, fallback) if fallback is not None else agent
+
+    primary = wrap(primary_raw)
+
+    route_specs = _resolve_route_specs(manifest)
+    if backend.name == "adk" and any(
+        s.thinking is not None for s in [spec.model, fallback_spec, *route_specs.values()] if s
+    ):
+        log_warning("thinking is ignored on engine adk")
+    if not route_specs:
         return primary
 
-    from dataclasses import replace
+    routes = {"primary": primary}
+    for name, route_spec in route_specs.items():
+        routes[name] = wrap(_build(backend, replace(spec, model=route_spec), f"routes.{name}"))
 
-    from semente.backends.base import FallbackAgent
-
-    log_debug(
-        f"build_agent fallback model={fallback_spec.provider}/{fallback_spec.model_id}"
+    router_cfg = (manifest.models or {}).get("router") or {}
+    evaluator = get_evaluator(
+        router_cfg.get("evaluator", "heuristic"), **(router_cfg.get("options") or {})
     )
-    fallback = _build(backend, replace(spec, model=fallback_spec), "fallback")
-    return FallbackAgent(primary, fallback)
+    missing = [r for r in evaluator.routes if r not in routes]
+    if missing:
+        raise ValueError(
+            f"models.router: evaluator {evaluator.name!r} needs route(s) {missing} "
+            f"(declared: {sorted(routes)}); add them under models.routes"
+        )
+    log_debug(
+        f"build_agent routing evaluator={evaluator.name} routes={sorted(routes)}"
+    )
+    return RouterAgent(routes, evaluator)

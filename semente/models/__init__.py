@@ -7,6 +7,7 @@ from semente.models.base import (
     UnsupportedEngineError,
 )
 from semente.models.builtin import GoogleProvider, OllamaProvider
+from semente.models.router import RouterAgent
 from semente.models.routing import (
     ComplexityEvaluator,
     FixedEvaluator,
@@ -37,6 +38,7 @@ __all__ = [
     "unregister_provider",
     "get_provider",
     "available_providers",
+    "RouterAgent",
     "ComplexityEvaluator",
     "HeuristicEvaluator",
     "FixedEvaluator",
