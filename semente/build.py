@@ -15,13 +15,17 @@ Components are passed as parameters (instances)::
         channels=[Whatsapp()],
         interfaces=[A2A()],
         gates=[MyGate()],
+        providers=[MyProvider()],
     )
 
 The manifest (``channels:``/``interfaces:``/``gates:``) and the app's
 ``DomainSpec`` only enable/disable the registered names; they never create
 components. A manifest name with no explicit instance is imported lazily from
 the built-in registry (``whatsapp``, ``a2a``); explicit instances win. Gates
-have no built-ins yet, so pass gate instances in code. An empty list means
+have no built-ins yet, so pass gate instances in code. ``providers`` takes
+:class:`~semente.models.ModelProvider` instances or classes, registered before
+the agents are built so ``models.*.provider`` can name them (``google`` and
+``ollama`` are built in). An empty list means
 "no restriction" for that layer; when both layers list names, a component must
 be enabled in both.
 
@@ -64,6 +68,7 @@ def build_app(
     channels: Sequence["Channel"] | None = None,
     interfaces: Sequence["Interface"] | None = None,
     gates: Sequence[Any] | None = None,
+    providers: Sequence[Any] | None = None,
 ) -> Any:
     """Build the ASGI app for the app described by ``semente.yaml``.
 
@@ -74,6 +79,8 @@ def build_app(
             explicit instance are imported from the built-in registry.
         interfaces: Same semantics for interfaces.
         gates: Explicit gate instances/classes; same built-in fallback.
+        providers: Model provider instances/classes to register (see
+            ``semente.models``); registered before the harness is built.
 
     Returns:
         The FastAPI/ASGI app; serve with uvicorn.
@@ -89,6 +96,10 @@ def build_app(
 
     path = manifest_path or os.getenv("SEMENTE_MANIFEST", "semente.yaml")
     manifest = Manifest.load(path)
+    if providers is not None:
+        from semente.models import register_providers
+
+        register_providers(providers)
     # Resolve manifest-only gate names up front so a cached no-gate harness is
     # never reused for an app that enables gates.
     gate_instances = with_builtins("gates", list(gates or []), manifest.gates)

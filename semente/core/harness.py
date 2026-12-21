@@ -2117,6 +2117,7 @@ def build_harness(
     manifest_path: str | None = None,
     *,
     gates: list | None = None,
+    providers: list | None = None,
 ) -> Harness:
     """Build a fresh Harness (manifest + domain + agents + gates).
 
@@ -2126,6 +2127,10 @@ def build_harness(
 
     ``gates`` are gate instances (or zero-argument classes); they are filtered
     by the manifest ``gates:`` list and ``DomainSpec.gates``.
+
+    ``providers`` are :class:`~semente.models.ModelProvider` instances (or
+    zero-argument classes) registered before the agents are built, so the
+    manifest's ``models.*.provider`` can name them.
     """
     import os
     from time import perf_counter
@@ -2157,6 +2162,10 @@ def build_harness(
     else:
         domain_spec = _load_domain(manifest)
     log_debug(f"domain module={manifest.domain_module} {_domain_summary(domain_spec)}")
+    if providers is not None:
+        from semente.models import register_providers
+
+        register_providers(providers)
 
     from semente.agents.build_agent import build_agent
     from semente.agents.welcoming_agent import build_welcoming_agent
@@ -2222,16 +2231,22 @@ def build_harness(
 _harness_cache: Harness | None = None
 
 
-def get_harness(manifest_path: str | None = None, *, gates: list | None = None) -> Harness:
+def get_harness(
+    manifest_path: str | None = None,
+    *,
+    gates: list | None = None,
+    providers: list | None = None,
+) -> Harness:
     """Return the cached process harness, building it on first use.
 
-    Explicit ``gates`` bypass the cache and build a fresh harness, so an app
-    assembled with custom gates never inherits a cached no-gate harness.
+    Explicit ``gates`` or ``providers`` bypass the cache and build a fresh
+    harness, so an app assembled with custom gates/providers never inherits a
+    cached harness built without them.
     """
     global _harness_cache
-    if gates is not None:
-        log_debug("harness build: explicit gates (cache bypassed)")
-        return build_harness(manifest_path, gates=gates)
+    if gates is not None or providers is not None:
+        log_debug("harness build: explicit gates/providers (cache bypassed)")
+        return build_harness(manifest_path, gates=gates, providers=providers)
     if _harness_cache is not None:
         log_debug("harness cache hit")
         return _harness_cache

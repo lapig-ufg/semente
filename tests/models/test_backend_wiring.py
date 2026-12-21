@@ -1,3 +1,5 @@
+import sys
+
 import pytest
 
 from semente.agents.build_agent import build_agent
@@ -68,3 +70,84 @@ def test_build_agent_custom_provider_end_to_end():
     manifest = Manifest(name="t", engine="bare", models={"primary": {"provider": "fake", "id": "big"}})
     agent = build_agent(DomainSpec(name="t"), manifest)
     assert agent.run(AgentInput(text="yo")).content.startswith("canned:big")
+
+
+def test_get_harness_registers_providers_and_bypasses_cache(monkeypatch):
+    import semente.core.harness as harness_module
+    from semente.models import get_provider
+
+    calls = []
+
+    def fake_build(path=None, *, gates=None, providers=None):
+        from semente.models import register_providers
+
+        register_providers(providers)
+        calls.append(providers)
+        return object()
+
+    monkeypatch.setattr(harness_module, "build_harness", fake_build)
+    monkeypatch.setattr(harness_module, "_harness_cache", object())
+    got = harness_module.get_harness("x.yaml", providers=[FakeModelProvider])
+    assert calls == [[FakeModelProvider]]
+    assert isinstance(get_provider("fake"), FakeModelProvider)
+    assert got is not harness_module._harness_cache
+
+
+def test_build_app_registers_providers_before_harness(tmp_path, monkeypatch):
+    import yaml
+    from types import SimpleNamespace
+
+    import semente.core.harness as harness_module
+    from semente.build import build_app
+    from semente.models import get_provider
+
+    seen = {}
+
+    def fake_get_harness(path, *, gates=None):
+        seen["registered"] = get_provider("fake")
+        from semente.gates.base import GateChain
+
+        return SimpleNamespace(
+            name="t",
+            store=None,
+            domain_spec=SimpleNamespace(channels=[], interfaces=[]),
+            gates=GateChain([]),
+        )
+
+    monkeypatch.setattr(harness_module, "get_harness", fake_get_harness)
+    path = tmp_path / "semente.yaml"
+    path.write_text(yaml.safe_dump({"name": "t", "channels": ["streamlit"]}), encoding="utf-8")
+    build_app(path, providers=[FakeModelProvider])
+    assert isinstance(seen["registered"], FakeModelProvider)
+
+
+def test_build_harness_real_uses_custom_provider(tmp_path, monkeypatch):
+    import yaml
+
+    import semente.core.harness as harness_module
+
+    path = tmp_path / "semente.yaml"
+    path.write_text(
+        yaml.safe_dump(
+            {
+                "name": "t",
+                "engine": "bare",
+                "domain_module": "wiring_domain",
+                "models": {"primary": {"provider": "fake", "id": "light"}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    pkg = tmp_path / "wiring_domain"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text(
+        "from semente.domain import DomainSpec\ndomain_spec = DomainSpec(name='t')\n"
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.delitem(sys.modules, "wiring_domain", raising=False)
+    try:
+        h = harness_module.build_harness(str(path), providers=[FakeModelProvider])
+        assert h.agent.run(AgentInput(text="ola")).content == "canned:light:ola"
+    finally:
+        sys.modules.pop("wiring_domain", None)
