@@ -38,6 +38,11 @@ def get_source(key: str) -> PropertySource:
     return _instances[key]
 
 
+def registered_keys() -> list[str]:
+    """Sorted keys of every registered source (enabled or not)."""
+    return sorted(_factories)
+
+
 def enabled_keys(manifest: Optional[Manifest] = None) -> list[str]:
     """Enabled keys in priority order; without ``manifest`` reads ``SEMENTE_MANIFEST`` or ``./semente.yaml``."""
     keys = [k.strip() for k in os.getenv("SEMENTE_PROPERTY_SOURCES", "").split(",") if k.strip()]

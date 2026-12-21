@@ -69,9 +69,10 @@ def feature_tools(manager: FeatureManager) -> list[Tool]:
 
     @tool(description=get_tool_description("feature_tools", "create_feature"))
     def create_feature(run_context, feature_type: str, name: str = "", attributes_json: str = "{}",
-                       latitude: Optional[float] = None, longitude: Optional[float] = None) -> str:
+                       latitude: Optional[float] = None, longitude: Optional[float] = None,
+                       source: str = "") -> str:
         def run():
-            location = ({"latitude": latitude, "longitude": longitude}
+            location = ({"latitude": latitude, "longitude": longitude, "source": source or None}
                          if latitude is not None or longitude is not None
                          else {"geometry": _geo_geometry(run_context), "source": "geo_input"})
             feature = manager.create(feature_type, owner_id=_owner(run_context), name=name or None,

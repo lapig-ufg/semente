@@ -17,7 +17,9 @@ from semente.features.model import (
 from semente.features.store import FeatureStore
 from semente.logging import log_info, log_warning
 from semente.manifest import Manifest
-from semente.property_sources import PropertySource, PropertySourceError, enabled_keys, enabled_sources
+from semente.property_sources import (
+    PropertySource, PropertySourceError, enabled_keys, enabled_sources, get_source, registered_keys,
+)
 
 _manager: Optional["FeatureManager"] = None
 
@@ -63,13 +65,24 @@ class FeatureManager:
             raise FeatureValidationError(f"unknown feature type {name!r} (known: {', '.join(self.types)})")
         return self.types[name]
 
-    def _roi_from_point(self, latitude: float, longitude: float):
+    def _roi_from_point(self, latitude: float, longitude: float, only: Optional[str] = None):
         """``(candidate, validated geometry)`` of the first usable polygon, sources in priority order.
 
-        A source that fails, rejects the coordinate or returns an invalid geometry is skipped.
+        A source that fails, rejects the coordinate or returns an invalid geometry is skipped. With ``only``,
+        just that source key is asked (whether or not it is enabled); an unregistered key is a
+        ``FeatureValidationError``.
         """
         last_error = None
-        for source in self._sources():
+        sources = self._sources()
+        if only is not None:
+            sources = [s for s in sources if getattr(s, "key", None) == only]
+            if not sources:
+                try:
+                    sources = [get_source(only)]
+                except KeyError:
+                    raise FeatureValidationError(
+                        f"unknown feature source {only!r} (registered: {', '.join(registered_keys()) or 'none'})") from None
+        for source in sources:
             try:
                 candidates = source.find_by_point(latitude, longitude)
             except PropertySourceError as exc:
@@ -95,6 +108,10 @@ class FeatureManager:
                id: Optional[str] = None, source: Optional[str] = None) -> Feature:
         """Creates a feature from a ``geometry`` or from a point resolved by the ROI sources.
 
+        ``source`` has two meanings. With latitude/longitude it restricts the lookup to that one source key
+        (even if not enabled); without a ``source`` all enabled sources are tried in priority order. With a
+        ``geometry`` it is only the label stored on the feature (default ``"manual"``).
+
         Raises:
             FeatureValidationError: unknown type, bad attributes/geometry/id, or not exactly one of
                 ``geometry`` / (``latitude`` + ``longitude``).
@@ -115,7 +132,7 @@ class FeatureManager:
         values = ftype.validate_attributes(attributes)
         source_id = None
         if by_point:
-            candidate, geometry = self._roi_from_point(latitude, longitude)
+            candidate, geometry = self._roi_from_point(latitude, longitude, only=source)
             area = candidate.area_ha or area_ha(geometry)
             source, source_id = candidate.source, candidate.candidate_id
             name = name or (candidate.name or "")[:MAX_NAME_LENGTH] or None

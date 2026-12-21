@@ -186,6 +186,7 @@ feature_tools:
           attributes_json (str): The type's attributes as a JSON object string, e.g. '{"owner_name": "Ana"}'.
           latitude (float): Decimal degrees (WGS84).
           longitude (float): Decimal degrees (WGS84).
+          source (str): Optional feature source key to search the boundary in; only with latitude/longitude.
 
       Returns a JSON string with the created feature, or {"error": ...}.
   get_feature:

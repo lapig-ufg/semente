@@ -375,3 +375,48 @@ def test_update_with_non_mapping_attributes_is_a_validation_error():
         with pytest.raises(FeatureValidationError, match="attributes must be a mapping"):
             m.update(f.id, attributes=bad)
     assert m.get(f.id).attributes["owner_name"] == "A"
+
+
+def test_create_by_point_with_source_queries_only_that_source():
+    calls = []
+
+    def tracked(key, result):
+        def hook(lat, lon):
+            calls.append(key)
+            return result
+        return feature_source(key, register=False)(hook)
+
+    a, b = tracked("a", SQUARE), tracked("b", OTHER)
+    f = make(a, b).create("farm", attributes={"owner_name": "Ana"}, latitude=-16.6, longitude=-49.2, source="b")
+    assert calls == ["b"] and f.source == "b" and f.geometry == OTHER
+    calls.clear()
+    make(a, b).create("farm", attributes={"owner_name": "Ana"}, latitude=-16.6, longitude=-49.2)
+    assert calls == ["a"]  # without source: priority order, first hit wins (unchanged)
+
+
+def test_source_restriction_does_not_fall_through_to_other_sources():
+    a, b = src("a", SQUARE), src("b", None)
+    with pytest.raises(RoiNotFoundError):
+        make(a, b).create("farm", attributes={"owner_name": "Ana"}, latitude=-16.6, longitude=-49.2, source="b")
+
+
+def test_source_registered_but_not_enabled_is_still_queried(monkeypatch):
+    from semente.property_sources import register_source
+
+    hook = feature_source("extra", register=False)(lambda lat, lon: OTHER)
+    register_source("extra", lambda: hook)
+    f = make(src("a", SQUARE)).create("farm", attributes={"owner_name": "Ana"}, latitude=-16.6,
+                                      longitude=-49.2, source="extra")
+    assert f.source == "extra" and f.geometry == OTHER
+
+
+def test_unknown_source_for_point_is_validation_error():
+    with pytest.raises(FeatureValidationError, match=r"unknown feature source 'ghost'.*registered"):
+        make(src("a", SQUARE)).create("farm", attributes={"owner_name": "Ana"}, latitude=-16.6,
+                                      longitude=-49.2, source="ghost")
+
+
+def test_geometry_path_keeps_source_label():
+    f = make().create("farm", attributes={"owner_name": "Ana"}, geometry=SQUARE, source="geo_input")
+    assert f.source == "geo_input"
+    assert make().create("farm", attributes={"owner_name": "Ana"}, geometry=SQUARE).source == "manual"

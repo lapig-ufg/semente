@@ -154,3 +154,30 @@ def test_non_string_feature_id_is_an_error_with_a_sql_store(tmp_path, name, bad)
     manager = FeatureManager(TYPES, SqlFeatureStore(engine))
     sql_tools = {t.name: t for t in feature_tools(manager)}
     assert "feature_id must be a string" in call(sql_tools, name, {"feature_id": bad})["error"]
+
+
+def test_create_feature_source_param_restricts_the_lookup():
+    calls = []
+
+    def hook(key, geom):
+        def f(lat, lon):
+            calls.append(key)
+            return geom
+        return feature_source(key, register=False)(f)
+
+    manager = FeatureManager(TYPES, InMemoryFeatureStore(), sources=lambda: [hook("a", SQUARE), hook("b", BIG)])
+    t = {x.name: x for x in feature_tools(manager)}
+    assert "source" in tool_schema(t["create_feature"])["parameters"]["properties"]
+    assert "source" not in tool_schema(t["create_feature"])["parameters"]["required"]
+    out = call(t, "create_feature", {"feature_type": "farm", "attributes_json": '{"owner_name": "Ana"}',
+                                     "latitude": -16.6, "longitude": -49.2, "source": "b"})
+    assert out["feature"]["source"] == "b" and calls == ["b"]
+    bad = call(t, "create_feature", {"feature_type": "farm", "attributes_json": '{"owner_name": "Ana"}',
+                                     "latitude": -16.6, "longitude": -49.2, "source": "ghost"})
+    assert "unknown feature source" in bad["error"]
+
+
+def test_create_feature_source_is_ignored_for_geo_input(tools):
+    out = call(tools, "create_feature", {"feature_type": "farm", "attributes_json": '{"owner_name": "Ana"}',
+                                         "source": "hook"}, ctx(geo=fc(SQUARE)))
+    assert out["feature"]["source"] == "geo_input"
