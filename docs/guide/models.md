@@ -38,11 +38,13 @@ class ModelProvider:
 provider (ADK). It now fails at startup with a message that names the manifest
 key, for example `models.primary: model provider 'ollama' does not support engine 'bare'`.
 
-This also applies to `models.fallback`: an `ollama` fallback on `bare` or `adk` now fails at
-startup instead of at the first failure.
+This also applies to `models.fallback`, and to a fallback set only through the environment
+(`FALLBACK_MODEL_PROVIDER=ollama`): on `bare` or `adk` it used to build a fallback that silently called Gemini,
+and it now fails at startup (the message says the value came from the env). **Change note:** an existing bare/ADK
+app with `FALLBACK_MODEL_PROVIDER=ollama` must remove it or move to a provider that supports the engine.
 
-Without any `models` block, behavior is unchanged: the model comes from the
-`PRIMARY_MODEL_*` env vars on agno, and from the engine default on bare and ADK.
+Without any `models` block and without a non-Google fallback in the environment, behavior is unchanged: the
+model comes from the `PRIMARY_MODEL_*` env vars on agno, and from the engine default on bare and ADK.
 
 ### Writing a custom provider
 

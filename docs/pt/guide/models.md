@@ -39,10 +39,13 @@ class ModelProvider:
 ignorado (ADK). Agora falha na inicialização com uma mensagem que nomeia a
 chave do manifesto, por exemplo `models.primary: model provider 'ollama' does not support engine 'bare'`.
 
-Isso vale também para `models.fallback`: um fallback `ollama` no `bare` ou no `adk` agora falha na
-inicialização, e não na primeira falha.
+Isso vale também para `models.fallback` e para um fallback definido só pelo ambiente
+(`FALLBACK_MODEL_PROVIDER=ollama`): no `bare` ou no `adk` ele antes montava um fallback que chamava o Gemini
+em silêncio, e agora falha na inicialização (a mensagem diz que o valor veio do ambiente). **Nota de mudança:**
+um app bare/ADK existente com `FALLBACK_MODEL_PROVIDER=ollama` deve remover a variável ou usar um provedor que
+suporte a engine.
 
-Sem bloco `models`, o comportamento não muda: o modelo vem das variáveis
+Sem bloco `models` e sem fallback não-Google no ambiente, o comportamento não muda: o modelo vem das variáveis
 `PRIMARY_MODEL_*` no agno e do padrão da engine no bare e no ADK.
 
 ### Escrevendo um provedor customizado

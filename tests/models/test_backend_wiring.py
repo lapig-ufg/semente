@@ -151,3 +151,22 @@ def test_build_harness_real_uses_custom_provider(tmp_path, monkeypatch):
         assert h.agent.run(AgentInput(text="ola")).content == "canned:light:ola"
     finally:
         sys.modules.pop("wiring_domain", None)
+
+
+def test_env_fallback_error_does_not_point_at_a_manifest_block(monkeypatch):
+    from semente.configs.config import config
+
+    monkeypatch.setattr(config, "FALLBACK_MODEL_PROVIDER", "ollama")
+    monkeypatch.setattr(config, "FALLBACK_MODEL_ID", "gemma")
+    # No models.fallback in the manifest: the value comes from the environment.
+    with pytest.raises(ValueError) as exc:
+        build_agent(DomainSpec(name="t"), Manifest(name="t", engine="bare"))
+    msg = str(exc.value)
+    assert "from env FALLBACK_MODEL_PROVIDER" in msg and "does not support engine 'bare'" in msg
+    assert "models.fallback" not in msg
+
+
+def test_manifest_fallback_error_still_names_the_manifest_key():
+    manifest = Manifest(name="t", engine="bare", models={"fallback": {"provider": "ollama", "id": "g"}})
+    with pytest.raises(ValueError, match=r"^models\.fallback:"):
+        build_agent(DomainSpec(name="t"), manifest)

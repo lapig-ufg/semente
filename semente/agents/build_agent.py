@@ -221,12 +221,16 @@ def _tools_summary(tools) -> str:
     return f"{len(list(tools or []))}" + (f" names={','.join(names)}" if names else "")
 
 
-def _build(backend, spec: AgentSpec, role: str):
-    """Build one agent; registry errors name the manifest key (``models.<role>``)."""
+def _build(backend, spec: AgentSpec, role: str, where: str | None = None):
+    """Build one agent; registry errors name where the model was configured.
+
+    ``where`` defaults to the manifest key ``models.<role>``; a value that came from the environment
+    passes its own label so the message does not point at a manifest block that is not there.
+    """
     try:
         return backend.build_agent(spec)
     except (UnknownProviderError, UnsupportedEngineError) as exc:
-        raise ValueError(f"models.{role}: {exc}") from exc
+        raise ValueError(f"{where or f'models.{role}'}: {exc}") from exc
 
 
 def build_agent(domain_spec: DomainSpec, manifest: Any = None):
@@ -270,7 +274,11 @@ def build_agent(domain_spec: DomainSpec, manifest: Any = None):
         log_debug(
             f"build_agent fallback model={fallback_spec.provider}/{fallback_spec.model_id}"
         )
-        fallback = _build(backend, replace(spec, model=fallback_spec), "fallback")
+        from_manifest = bool((getattr(manifest, "models", None) or {}).get("fallback"))
+        fallback = _build(
+            backend, replace(spec, model=fallback_spec), "fallback",
+            None if from_manifest else "fallback model (from env FALLBACK_MODEL_PROVIDER/FALLBACK_MODEL_ID)",
+        )
 
     def wrap(agent):
         return FallbackAgent(agent, fallback) if fallback is not None else agent
