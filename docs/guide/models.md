@@ -38,6 +38,9 @@ class ModelProvider:
 provider (ADK). It now fails at startup with a message that names the manifest
 key, for example `models.primary: model provider 'ollama' does not support engine 'bare'`.
 
+This also applies to `models.fallback`: an `ollama` fallback on `bare` or `adk` now fails at
+startup instead of at the first failure.
+
 Without any `models` block, behavior is unchanged: the model comes from the
 `PRIMARY_MODEL_*` env vars on agno, and from the engine default on bare and ADK.
 
@@ -103,6 +106,11 @@ from semente.models import register_provider
 register_provider(UpperProvider)
 ```
 
+The registry is **global to the process**: `build_app(providers=[...])` and `register_provider(...)` write
+to it, so a provider with the same `name` replaces the previous one (this is also how you replace a
+built-in), and it stays registered for every app built afterwards in the same process (tests should call
+`unregister_provider`).
+
 Registering a provider with the name of a built-in (`google`, `ollama`)
 replaces it. An unknown name fails at startup:
 
@@ -154,6 +162,10 @@ no network) is in `examples/model-routing`:
 ```bash
 cd examples/model-routing && python demo.py
 ```
+
+`demo.py` needs no API key. Serving the example with `main.py` (`build_app`) also builds the welcoming
+agent and the sub-agents, which use the default Gemini model, so it needs a `GOOGLE_API_KEY` to start; any
+placeholder value works for building, and only a turn that reaches those agents would call Gemini.
 
 ### The default evaluator
 
@@ -208,6 +220,10 @@ models:
     evaluator: by_user
     options: { vip_users: [ana, bruno] }
 ```
+
+The harness calls `evaluate` on the sync path (`run`) and `aevaluate` on the async path (`arun`), which is what
+channels use. An evaluator that overrides only one of them would route the two paths differently. Implement
+`evaluate` and let `aevaluate` inherit it, or implement both with the same rule (the LLM-based example below does).
 
 `RoutingContext` is read-only: `text`, `images`, `audio`, `files` (counts),
 `has_geo`, `session_state`, `user_id`, and `input` (the full `AgentInput`).
@@ -276,6 +292,9 @@ model is left untouched, which is today's behavior.
 | agno | `ollama` | `request_params={"think": ...}` |
 | bare | `google` | `ThinkingConfig` on every request (sync and async) |
 | adk | any | **Not applied**; a warning is logged at startup |
+
+`thinking` is applied only by the built-in `google` provider (agno and bare) and `ollama` (agno); ADK ignores
+it. A custom provider receives it as `spec.thinking` and decides what to do with it.
 
 Matching the value to the model generation is your responsibility: Gemini 2.5
 takes a budget, Gemini 3.x takes a level. If the API rejects it, the error goes

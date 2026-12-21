@@ -39,6 +39,9 @@ class ModelProvider:
 ignorado (ADK). Agora falha na inicialização com uma mensagem que nomeia a
 chave do manifesto, por exemplo `models.primary: model provider 'ollama' does not support engine 'bare'`.
 
+Isso vale também para `models.fallback`: um fallback `ollama` no `bare` ou no `adk` agora falha na
+inicialização, e não na primeira falha.
+
 Sem bloco `models`, o comportamento não muda: o modelo vem das variáveis
 `PRIMARY_MODEL_*` no agno e do padrão da engine no bare e no ADK.
 
@@ -104,6 +107,10 @@ from semente.models import register_provider
 register_provider(UpperProvider)
 ```
 
+O registro é **global ao processo**: `build_app(providers=[...])` e `register_provider(...)` escrevem nele,
+então um provedor com o mesmo `name` substitui o anterior (é também assim que se substitui um nativo) e
+continua registrado para todo app criado depois no mesmo processo (testes devem chamar `unregister_provider`).
+
 Registrar um provedor com o nome de um nativo (`google`, `ollama`) o substitui.
 Um nome desconhecido falha na inicialização:
 
@@ -159,6 +166,10 @@ sem rede) está em `examples/model-routing`:
 cd examples/model-routing && python demo.py
 ```
 
+O `demo.py` não precisa de chave de API. Servir o exemplo com `main.py` (`build_app`) também constrói o
+agente de boas-vindas e os subagentes, que usam o modelo Gemini padrão, então exige `GOOGLE_API_KEY` para
+iniciar; qualquer valor serve para construir, e só um turno que chegue a esses agentes chamaria o Gemini.
+
 ### O avaliador padrão
 
 `heuristic` é determinístico, offline e gratuito: sem chamada de LLM, sem
@@ -213,6 +224,10 @@ models:
     evaluator: by_user
     options: { vip_users: [ana, bruno] }
 ```
+
+O harness chama `evaluate` no caminho síncrono (`run`) e `aevaluate` no assíncrono (`arun`), que é o que os
+canais usam. Um avaliador que sobrescreve só um deles roteia os dois caminhos de forma diferente. Implemente
+`evaluate` e deixe `aevaluate` herdar, ou implemente os dois com a mesma regra (o exemplo com LLM abaixo faz isso).
 
 `RoutingContext` é somente leitura: `text`, `images`, `audio`, `files`
 (contagens), `has_geo`, `session_state`, `user_id` e `input` (o `AgentInput`
@@ -282,6 +297,9 @@ Omitido, o modelo não é tocado, que é o comportamento de hoje.
 | agno | `ollama` | `request_params={"think": ...}` |
 | bare | `google` | `ThinkingConfig` em toda requisição (sync e async) |
 | adk | qualquer | **Não aplicado**; um aviso é registrado na inicialização |
+
+O `thinking` só é aplicado pelo provedor nativo `google` (agno e bare) e pelo `ollama` (agno); o ADK o
+ignora. Um provedor customizado o recebe em `spec.thinking` e decide o que fazer com ele.
 
 Casar o valor com a geração do modelo é responsabilidade sua: o Gemini 2.5 usa
 orçamento, o Gemini 3.x usa nível. Se a API rejeitar, o erro passa pelo

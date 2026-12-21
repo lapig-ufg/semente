@@ -121,6 +121,37 @@ Validado na inicialização (`build_app` lança um `ValueError` com o motivo cas
 Uma fonte registrada mas fora de `property_sources` só gera um aviso no log. Sem
 `whatsapp.location_pin` e sem parâmetros, nada muda.
 
+O `source` do pino é uma instrução ao modelo mais uma restrição da busca no servidor; não é uma barreira de
+segurança além da allowlist de fontes da ferramenta `create_feature` (fontes habilitadas mais a do pino). As
+coordenadas são validadas antes de chegar ao agente: precisam ser números finitos dentro de +-90/+-180; caso
+contrário o pino é descartado com um aviso e o usuário recebe "Sorry, I could not read that location." (o texto fixo do canal, em inglês como as demais respostas dele).
+
+**Testando um pino sem WhatsApp.** O texto que o agente recebe é montado por funções simples, então você
+confere sua configuração e seus textos localizados sem webhook, Valkey ou conta Meta:
+
+```python
+from semente.channels.messaging.whatsapp.helpers import extract_message_content
+from semente.channels.messaging.whatsapp.location import resolve_location_pin, validate_location_texts
+from semente.manifest import Manifest
+
+manifest = Manifest.load("semente.yaml")
+validate_location_texts()  # os templates do hooks.yml só usam placeholders válidos
+pin_cfg = manifest.whatsapp["location_pin"]
+pin = resolve_location_pin(pin_cfg["source"], pin_cfg.get("feature_type"), manifest)
+
+message = {"type": "location", "location": {"latitude": -16.6, "longitude": -49.2}}
+print(extract_message_content(message, pin).text)
+```
+
+Para exercitar o webhook real localmente (`curl` em `/whatsapp/webhook`), defina
+`WHATSAPP_SKIP_SIGNATURE_VALIDATION=true`; isso desliga a checagem de assinatura, então use só na sua máquina.
+O webhook também precisa de Valkey/Redis para o debounce.
+
+Placeholders disponíveis nos textos do pino: `location_pin_default` aceita `{latitude}` e `{longitude}`;
+`location_pin_feature` aceita `{latitude}`, `{longitude}`, `{feature_type}`, `{feature_description}` e
+`{source}`. Qualquer outro (ou acesso a atributo como `{latitude.x}`) faz a inicialização falhar com a lista
+dos válidos.
+
 Os textos ficam no grupo `whatsapp` do [`hooks.yml`](/pt/guide/prompts#hooks-yml), então podem ser
 localizados. Por exemplo, em `prompts/pt/hooks.yml`:
 

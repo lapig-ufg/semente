@@ -83,6 +83,9 @@ whatsapp:
   location_pin_default: "I want to register my property at coordinates Lat: {latitude} Long: {longitude}."
 ```
 
+Placeholders: `location_pin_default` takes `{latitude}` and `{longitude}`; `location_pin_feature` takes
+`{latitude}`, `{longitude}`, `{feature_type}`, `{feature_description}` and `{source}`. An unknown one fails at startup.
+
 The `whatsapp` group holds the text of a received location pin: `location_pin_default` (no
 FeatureSource configured) and `location_pin_feature` (see
 [Channels](/guide/channels#location-pins)).
