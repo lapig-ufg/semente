@@ -11,13 +11,11 @@ uv venv .venv && source .venv/bin/activate   # install: uv pip install -e ".[dev
 ```
 
 - `tests/conftest.py` injects dummy `GOOGLE_API_KEY`/`OLLAMA_API_KEY` — tests build agents but never call an LLM. Don't rely on real API keys in tests.
-- `scripts/check_backends.sh` — smoke test: every engine backend (agno/adk/bare) imports and builds.
-- `scripts/check_domain_purity.sh` — verifies `domain/` and `examples/` have no `agno` imports.
-- There is **no lint/typecheck/format config** — pytest plus the two scripts are the verification steps.
+- There is **no lint/typecheck/format config** — pytest is the verification step.
 
 ## Architecture rules (enforced, not just convention)
 
-- **Domains must be engine-free.** Any `agno` import in `domain/` or `examples/` fails `check_domain_purity.sh`. All engine-specific code lives in `semente/backends/<engine>/`.
+- **Domains must be engine-free.** Any `agno` import in `domain/` or `examples/` is a violation. All engine-specific code lives in `semente/backends/<engine>/`.
 - **`examples/minimal-chat` is the single reference app.** Every major component (channel, interface, gate) gets **exactly one** example there — after the framework tests pass — for manual end-to-end verification. No parallel examples or multiple variants per component.
 - **Components are registered in code, enabled by name.** Channels, interfaces and gates are passed as instances to `build_app(...)`; the manifest (`channels:`, `interfaces:`, `gates:`) and `DomainSpec` only enable/disable registered names. Never add a component by editing `build_app`.
 - **Tools cross engines through `semente/backends/toolkit.py`** (hooks, context, media bag, schema). Write tools once with the `@tool` decorator; `tests/test_parity.py` pins the agno path and the shared seam to identical schema/output/media.

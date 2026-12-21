@@ -143,12 +143,9 @@ timestamps and no ANSI codes.
 
 ## The guarantee
 
-`scripts/check_domain_purity.sh` fails CI if any `domain/` or `examples/`
-module imports the engine directly:
-
-```bash
-./scripts/check_domain_purity.sh   # ✓ domain is engine-free
-```
+No `domain/` or `examples/` module may import the engine directly. This is a
+review rule (the old `check_domain_purity.sh` script was removed); the
+engine-free surface is what keeps the same domain portable across backends.
 
 Level 1 of the abstraction is complete: `tools`, context, media, knowledge,
 and skills are all engine-neutral (native types or plain functions every

@@ -5,6 +5,8 @@ a disabled feature or a missing file never breaks the reply, and media
 already in the reply is kept.
 """
 
+import asyncio
+
 from semente.core.harness import Harness
 from semente.core.types import StepOutput
 from semente.manifest import Manifest
@@ -69,3 +71,37 @@ def test_absolute_path(tmp_path):
         StepOutput(content="Pronto!"), {}
     )
     assert len(out.videos) == 1
+
+
+def test_arun_attaches_video_when_onboarding_completes(tmp_path):
+    harness = _harness(tmp_path, _video_cfg(tmp_path))
+    checks = iter([True, False])  # onboarding needed before, completed after
+    harness._needs_onboarding = lambda state, user_id: next(checks)
+    harness._run_welcoming_agent = lambda *args, **kwargs: StepOutput(content="welcome")
+
+    out = asyncio.run(harness.arun(user_id="u", session_id="s", input="hi"))
+
+    assert out.content == "welcome"
+    assert out.videos and out.videos[0].content == b"fake-mp4"
+
+
+def test_arun_sends_video_to_existing_user_once(tmp_path):
+    cfg = {**_video_cfg(tmp_path), "send-to-existing": True}
+    harness = _harness(tmp_path, cfg)
+    harness._needs_onboarding = lambda state, user_id: False
+    harness._summarize_conversation = lambda *args, **kwargs: None
+    harness._interaction_assessment_enabled = lambda: False
+    harness._run_single_agent = lambda *args, **kwargs: StepOutput(content="answer")
+
+    first = asyncio.run(harness.arun(user_id="u", session_id="s", input="hi"))
+    second = asyncio.run(
+        harness.arun(
+            user_id="u",
+            session_id="s",
+            input="hi",
+            session_state={"onboarding_video_sent": True},
+        )
+    )
+
+    assert first.videos and first.videos[0].content == b"fake-mp4"
+    assert second.videos is None

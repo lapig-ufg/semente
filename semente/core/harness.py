@@ -492,33 +492,6 @@ class Harness:
                 if gate_block is None and self.features.get("guardrails", True):
                     user_text, guardrail_block = self._run_input_guardrails(user_text, session)
                     run_input.input = user_text
-        if guardrail_block is not None:
-            final = StepOutput(content=guardrail_block.response or "")
-        elif self._needs_onboarding(session.session_state, user_id):
-            final = self._run_welcoming_agent(session, user_text, images, audio)
-            # terminou a identificação neste turno → manda o tutorial
-            if not self._needs_onboarding(session.session_state, user_id):
-                final = self._attach_onboarding_video(final, session.session_state)
-        else:
-            needs_remediation = False
-            if self.features.get("summarization", True):
-                self._summarize_conversation(session, user_text, session.session_state)
-            if self._interaction_assessment_enabled():
-                needs_remediation = self._process_feedback(session, user_text, session.session_state)
-            agent_input = self._build_agent_input(
-                session, user_text, session.session_state, needs_remediation
-            )
-            # Cycle turns (the frustration turn + the turn evaluating the
-            # remediation) and onboarding are never recorded as clean SFT
-            # trajectories.
-            assessment = session.interaction_assessment
-            cycle_turn = needs_remediation or (
-                assessment is not None and assessment.pending is not None
-            )
-            routed = self._run_single_agent(
-                agent_input, images, audio, geo_files,
-                session.session_state, user_id, record=not cycle_turn,
-            )
 
                 if gate_block is not None:
                     final = StepOutput(content=gate_block.response or "")
@@ -536,6 +509,13 @@ class Harness:
                     final = await maybe_await(
                         self._run_welcoming_agent(session, user_text, run_input)
                     )
+                    # Onboarding completed in this turn: send the tutorial once.
+                    if not await asyncio.to_thread(
+                        self._needs_onboarding, session.session_state, user_id
+                    ):
+                        final = await asyncio.to_thread(
+                            self._attach_onboarding_video, final, session.session_state
+                        )
                 else:
                     needs_remediation = False
                     if self.features.get("summarization", True):
@@ -589,6 +569,11 @@ class Harness:
                         routed = await maybe_await(self._generate_apology(routed))
 
                     final = routed
+                    # Users onboarded before the video feature get it once.
+                    if (self.features.get("onboarding-video") or {}).get("send-to-existing"):
+                        final = await asyncio.to_thread(
+                            self._attach_onboarding_video, final, session.session_state
+                        )
 
                 final = await maybe_await(self._finalize_output(final, user_id))
                 if self.gates.enabled:
@@ -618,11 +603,6 @@ class Harness:
     def _feature_flags(self) -> str:
         """Effective feature toggles for the turn-start log."""
 
-            # users onboarded before this feature get the video once
-            if (self.features.get("onboarding-video") or {}).get("send-to-existing"):
-                routed = self._attach_onboarding_video(routed, session.session_state)
-
-            final = routed
         def flag(key: str, default: bool = True) -> str:
             value = self.features.get(key, default)
             if hasattr(value, "enable"):
@@ -1916,8 +1896,6 @@ class Harness:
 
                 if len(recent_runs) > window_size:
                     recent_runs = recent_runs[-window_size:]
-
-                state["recent_agent_runs"] = recent_runs
                     log_debug(
                         f"recent_agent_runs window trimmed to {window_size}"
                     )

@@ -144,12 +144,10 @@ As cores são ativadas em um TTY; use `FORCE_COLOR=1` (ou
 
 ## A garantia
 
-O `scripts/check_domain_purity.sh` faz o CI falhar se qualquer módulo de
-`domain/` ou `examples/` importar a engine diretamente:
-
-```bash
-./scripts/check_domain_purity.sh   # ✓ domain is engine-free
-```
+Nenhum módulo de `domain/` ou `examples/` pode importar a engine diretamente.
+Esta é uma regra de revisão (o antigo script `check_domain_purity.sh` foi
+removido); a superfície livre de engine é o que mantém o mesmo domínio
+portável entre backends.
 
 O nível 1 da abstração está completo: `tools`, contexto, mídia, conhecimento e
 skills são todos neutros quanto à engine (tipos nativos ou funções simples que
