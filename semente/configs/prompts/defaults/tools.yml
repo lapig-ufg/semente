@@ -170,3 +170,56 @@ persona_tools:
         Preference '{key}' successfully removed.
       error: |
         Failed to remove preference: {error}.
+
+feature_tools:
+  create_feature:
+    description: |
+      Creates a feature (region of interest) of one of the declared feature types.
+
+      WHEN TO USE: the user wants to register an area. Pass latitude and longitude to
+      find its boundary in the configured sources, or call it with no coordinates when
+      the user sent a geospatial file in this turn (its polygon is used).
+
+      Args:
+          feature_type (str): One of the types listed in <feature_types>.
+          name (str): Optional display name.
+          attributes_json (str): The type's attributes as a JSON object string, e.g. '{"owner_name": "Ana"}'.
+          latitude (float): Decimal degrees (WGS84).
+          longitude (float): Decimal degrees (WGS84).
+
+      Returns a JSON string with the created feature, or {"error": ...}.
+  get_feature:
+    description: |
+      Reads one of the user's features by id.
+
+      Args:
+          feature_id (str): The id returned by create_feature or list_features.
+
+      Returns a JSON string with the feature, or {"error": ...}.
+  list_features:
+    description: |
+      Lists the user's features, optionally only one type.
+
+      Args:
+          feature_type (str): Optional type name to filter by; empty lists all.
+
+      Returns a JSON string with the features, or {"error": ...}.
+  update_feature:
+    description: |
+      Updates a feature: its name, some attributes and/or its geometry.
+
+      Args:
+          feature_id (str): The id of the feature.
+          name (str): New name; empty keeps the current one.
+          attributes_json (str): JSON object string with the attributes to change; a null value removes an optional attribute.
+          use_geo_input (bool): True replaces the geometry with the polygon of the geospatial file sent in this turn.
+
+      Returns a JSON string with the updated feature, or {"error": ...}.
+  delete_feature:
+    description: |
+      Permanently deletes one of the user's features. Confirm with the user first.
+
+      Args:
+          feature_id (str): The id of the feature.
+
+      Returns a JSON string confirming the deletion, or {"error": ...}.

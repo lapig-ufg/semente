@@ -142,6 +142,28 @@ As cores são ativadas em um TTY; use `FORCE_COLOR=1` (ou
 `SEMENTE_LOG_COLOR=1`) para forçá-las e `NO_COLOR` para desativá-las.
 `logs/errors.log` sempre mantém o timestamp completo e nenhum código ANSI.
 
+## Fontes de propriedade
+
+```python
+from semente.property_sources import (
+    PropertySource, PropertySourceError, PropertyCandidate,
+    register_source, enabled_sources,
+)
+```
+
+Um contrato sem engine para a origem dos candidatos a limite de propriedade
+(um cadastro, um mapa de uso do solo, um círculo aproximado). Veja
+[Fontes de propriedade](property-sources.md).
+
+## Feições
+
+```python
+from semente.features import feature_source, register_geo_file, get_manager
+```
+
+CRUD genérico de feições (ROIs) com atributos declarados no manifesto; você
+escreve apenas o hook `@feature_source`. Veja [Feições](features.md).
+
 ## A garantia
 
 Nenhum módulo de `domain/` ou `examples/` pode importar a engine diretamente.

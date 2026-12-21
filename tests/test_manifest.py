@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+import pytest
+
 from semente.manifest import FeedbackConfig, Manifest, TermsConfig
 
 
@@ -140,3 +142,62 @@ def test_component_lists_load_and_roundtrip(tmp_path):
     assert again.channels == ["streamlit", "simple"]
     assert again.interfaces == ["a2a"]
     assert again.gates == ["max-length"]
+
+
+def test_property_sources_parsing_and_roundtrip(tmp_path):
+    path = tmp_path / "semente.yaml"
+
+    def load(value):
+        path.write_text(f"name: a\nproperty_sources: {value}\n", encoding="utf-8")
+        return Manifest.load(path)
+
+    assert load("registry").property_sources == ["registry"]
+    assert load("[a, b]").property_sources == ["a", "b"]
+    assert load("null").property_sources == []
+    assert load('" "').property_sources == []
+    for bad in ("3", "[1, 2]", "{a: b}"):
+        with pytest.raises(ValueError, match="property_sources"):
+            load(bad)
+    manifest = load("[registry]")
+    assert manifest.to_dict()["property_sources"] == ["registry"]
+    manifest.save(path)
+    assert Manifest.load(path).property_sources == ["registry"]
+    assert "property_sources" not in Manifest(name="plain").to_dict()
+
+
+def test_feature_types_and_geo_files_roundtrip(tmp_path):
+    path = tmp_path / "semente.yaml"
+    path.write_text(
+        "name: a\n"
+        "geo_files:\n  plots: data/plots.geojson\n"
+        "feature_types:\n  farm:\n    description: A farm\n    attributes:\n"
+        "      owner_name: {type: str, required: true}\n      irrigated: bool\n",
+        encoding="utf-8",
+    )
+    manifest = Manifest.load(path)
+    assert manifest.geo_files == {"plots": "data/plots.geojson"}
+    assert manifest.feature_types["farm"]["attributes"]["irrigated"] == "bool"
+    data = manifest.to_dict()
+    assert data["geo_files"] == manifest.geo_files and data["feature_types"] == manifest.feature_types
+    manifest.save(path)  # the CLI save() must not erase the new keys
+    assert Manifest.load(path).feature_types == manifest.feature_types
+    assert Manifest.load(path).geo_files == manifest.geo_files
+
+
+def test_feature_types_and_geo_files_absent_are_omitted():
+    manifest = Manifest(name="plain")
+    assert manifest.feature_types == {} and manifest.geo_files == {}
+    assert "feature_types" not in manifest.to_dict() and "geo_files" not in manifest.to_dict()
+
+
+def test_invalid_feature_types_and_geo_files_fail_at_load(tmp_path):
+    path = tmp_path / "semente.yaml"
+    for body, match in (
+        ("feature_types:\n  farm:\n    attributes:\n      a: decimal\n", "feature_types.farm"),
+        ("feature_types: [farm]\n", "feature_types"),
+        ("geo_files: [a.geojson]\n", "geo_files"),
+        ("geo_files:\n  plots: 3\n", "geo_files"),
+    ):
+        path.write_text("name: a\n" + body, encoding="utf-8")
+        with pytest.raises(ValueError, match=match):
+            Manifest.load(path)

@@ -141,6 +141,28 @@ Colors are enabled on a TTY; set `FORCE_COLOR=1` (or `SEMENTE_LOG_COLOR=1`) to
 force them, `NO_COLOR` to disable. `logs/errors.log` always keeps full
 timestamps and no ANSI codes.
 
+## Property sources
+
+```python
+from semente.property_sources import (
+    PropertySource, PropertySourceError, PropertyCandidate,
+    register_source, enabled_sources,
+)
+```
+
+An engine-free contract for where candidate property boundaries come from
+(a registry, a land-use map, an approximate circle). See
+[Property sources](property-sources.md).
+
+## Features
+
+```python
+from semente.features import feature_source, register_geo_file, get_manager
+```
+
+Generic CRUD of features (ROIs) with config-declared attributes; you write only
+the `@feature_source` hook. See [Features](features.md).
+
 ## The guarantee
 
 No `domain/` or `examples/` module may import the engine directly. This is a

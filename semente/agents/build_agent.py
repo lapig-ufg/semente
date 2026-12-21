@@ -139,6 +139,48 @@ def _with_skills(spec: AgentSpec) -> AgentSpec:
     return replace(spec, instructions=instructions, tools=tools)
 
 
+def _load_geo_files(manifest) -> None:
+    """Register the manifest's ``geo_files`` as sources whether or not ``feature_types`` is declared;
+    a missing or corrupted file stops startup."""
+    if manifest is not None and getattr(manifest, "geo_files", None):
+        from semente.features.geo_files import load_geo_files
+
+        load_geo_files(manifest)
+
+
+def _with_features(spec: AgentSpec, manifest) -> AgentSpec:
+    """Inject the feature CRUD tools and the ``<feature_types>`` description when the manifest declares
+    ``feature_types``; otherwise the spec is returned untouched."""
+    if manifest is None or not getattr(manifest, "feature_types", None):
+        return spec
+
+    from dataclasses import replace
+
+    from semente.features.manager import configure
+    from semente.features.tools import feature_tools
+
+    manager = configure(manifest)
+    snippet = manager.describe()
+    crud_tools = feature_tools(manager)
+
+    orig_instructions = spec.instructions
+
+    def instructions(run_context=None):
+        base = orig_instructions(run_context) if callable(orig_instructions) else str(orig_instructions)
+        return base + "\n\n" + snippet
+
+    orig_tools = spec.tools
+    if callable(orig_tools) and not isinstance(orig_tools, list):
+
+        def tools(run_context=None):
+            return list(orig_tools(run_context)) + crud_tools
+
+    else:
+        tools = list(orig_tools or []) + crud_tools
+
+    return replace(spec, instructions=instructions, tools=tools)
+
+
 def _tools_summary(tools) -> str:
     if callable(tools) and not isinstance(tools, (list, tuple)):
         return "dynamic"
@@ -168,6 +210,8 @@ def build_agent(domain_spec: DomainSpec, manifest: Any = None):
         model=_resolve_model_spec(manifest),
     )
     spec = _with_skills(spec)
+    _load_geo_files(manifest)
+    spec = _with_features(spec, manifest)
 
     engine = getattr(manifest, "engine", None) if manifest else None
     backend = get_backend(engine)
