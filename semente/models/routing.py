@@ -93,6 +93,13 @@ def _check_route(route: Any) -> str:
     return route
 
 
+def _check_words(name: str, words: Any) -> Sequence[str]:
+    """A list of strings; a bare string would be iterated per character."""
+    if isinstance(words, str) or not isinstance(words, (list, tuple)) or not all(isinstance(w, str) for w in words):
+        raise ValueError(f"{name} must be a list of strings, got {words!r}")
+    return words
+
+
 class HeuristicEvaluator(ComplexityEvaluator):
     """Deterministic rules: long text, a heavy keyword, files or a geo payload.
 
@@ -116,7 +123,11 @@ class HeuristicEvaluator(ComplexityEvaluator):
         if isinstance(min_chars, bool) or not isinstance(min_chars, int) or min_chars <= 0:
             raise ValueError(f"min_chars must be an int > 0, got {min_chars!r}")
         self.min_chars = min_chars
-        base = DEFAULT_HEAVY_KEYWORDS if keywords is None else keywords
+        base = DEFAULT_HEAVY_KEYWORDS if keywords is None else _check_words("keywords", keywords)
+        _check_words("extra_keywords", extra_keywords)
+        for flag, value in (("heavy_on_files", heavy_on_files), ("heavy_on_geo", heavy_on_geo)):
+            if not isinstance(value, bool):
+                raise ValueError(f"{flag} must be true or false, got {value!r}")
         self.keywords = tuple(k for k in (_normalize(k).strip() for k in (*base, *extra_keywords)) if k)
         self.heavy_on_files = heavy_on_files
         self.heavy_on_geo = heavy_on_geo
@@ -172,6 +183,8 @@ def complexity_evaluator(name: str) -> Callable[[type[E]], type[E]]:
     """Class decorator: ``@complexity_evaluator("mine")`` registers the class."""
 
     def decorator(cls: type[E]) -> type[E]:
+        if not getattr(cls, "name", ""):
+            cls.name = name  # logs and warnings show evaluator='<key>'
         register_evaluator(name, cls)
         return cls
 
@@ -193,7 +206,7 @@ def get_evaluator(name: str, **options: Any) -> ComplexityEvaluator:
         )
     try:
         evaluator = factory(**options)
-    except TypeError as exc:
+    except (TypeError, ValueError) as exc:
         raise ValueError(f"models.router.options invalid for evaluator {name!r}: {exc}") from exc
     if not isinstance(evaluator, ComplexityEvaluator):
         raise TypeError(

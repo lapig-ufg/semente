@@ -162,3 +162,46 @@ def test_context_falls_back_to_input_text_and_detects_geo():
     geo = object()
     c2 = RoutingContext.from_input(AgentInput(text="x", run_input=Input(input=None, geo=geo)))
     assert c2.text == "x" and c2.has_geo
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"keywords": "analise"},
+        {"extra_keywords": "analise"},
+        {"keywords": [1, 2]},
+        {"extra_keywords": None},
+        {"keywords": 5},
+        {"heavy_on_files": "no"},
+        {"heavy_on_geo": "false"},
+        {"heavy_on_files": 0},
+        {"min_chars": 0},
+        {"min_chars": "9"},
+    ],
+)
+def test_bad_options_through_get_evaluator_carry_the_manifest_prefix(options):
+    with pytest.raises(ValueError, match=r"models\.router\.options invalid for evaluator 'heuristic'"):
+        get_evaluator("heuristic", **options)
+
+
+def test_string_keywords_are_rejected_not_iterated_per_character():
+    with pytest.raises(ValueError, match="keywords must be a list of strings"):
+        HeuristicEvaluator(keywords="abc")
+
+
+def test_decorator_assigns_the_key_as_name_when_the_class_has_none():
+    @complexity_evaluator("keyed")
+    class NoName(ComplexityEvaluator):
+        def evaluate(self, c):
+            return "primary"
+
+    assert NoName.name == "keyed" and get_evaluator("keyed").name == "keyed"
+
+    @complexity_evaluator("other_key")
+    class Named(ComplexityEvaluator):
+        name = "mine"
+
+        def evaluate(self, c):
+            return "primary"
+
+    assert Named.name == "mine"  # an explicit name is kept
