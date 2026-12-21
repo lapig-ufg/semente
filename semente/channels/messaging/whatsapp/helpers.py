@@ -1,4 +1,5 @@
 import io
+import math
 import mimetypes
 import os
 import wave
@@ -123,6 +124,22 @@ class MessageContent:
         self.text, self.redacted_types = result.text, result.removed
 
 
+def _coordinate(value: Any, limit: float) -> Optional[Union[int, float]]:
+    """A finite number within ``[-limit, limit]`` (numeric strings accepted), else None.
+
+    Real numbers keep their own formatting so the default text stays byte-identical.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return None
+    try:
+        number = float(value)
+    except ValueError:
+        return None
+    if not math.isfinite(number) or abs(number) > limit:
+        return None
+    return value if isinstance(value, (int, float)) else number
+
+
 def extract_message_content(message: dict, location_pin: Optional[LocationPin] = None) -> Optional[MessageContent]:
     # Masking: this log runs before redaction, with the raw Meta payload.
     log_info(mask_text(str(message)))
@@ -134,8 +151,14 @@ def extract_message_content(message: dict, location_pin: Optional[LocationPin] =
         return MessageContent(text=text)
     
     if msg_type == "location":
-        latitude = message['location']['latitude']
-        longitude = message['location']['longitude']
+        location = message.get("location")
+        location = location if isinstance(location, dict) else {}
+        latitude = _coordinate(location.get("latitude"), 90)
+        longitude = _coordinate(location.get("longitude"), 180)
+        if latitude is None or longitude is None:
+            # The text goes to the agent: never build it from unvalidated values.
+            log_warning("whatsapp: location pin with invalid coordinates ignored")
+            return None
         log_info(f"Lat: {latitude} Long: {longitude}")
         return MessageContent(text=location_text(latitude, longitude, location_pin))
 

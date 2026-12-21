@@ -249,7 +249,12 @@ def attach_routes(
                 msg_type = message.get("type", "unknown")
                 # "unsupported" is WhatsApp's label for stickers and other rich types
                 label = "this message type" if msg_type == "unsupported" else msg_type.title()
-                await send_whatsapp_message_async(phone_number, f"Sorry, {label} is not supported yet.", config)
+                reply = (
+                    "Sorry, I could not read that location."
+                    if msg_type == "location"
+                    else f"Sorry, {label} is not supported yet."
+                )
+                await send_whatsapp_message_async(phone_number, reply, config)
                 return
             
             valkey_execution_lock = _get_valkey_client().lock(f"debounce_lock:{user_id}", timeout=60, blocking=True, blocking_timeout=5)
