@@ -233,8 +233,9 @@ Override `aevaluate` for async work; the default calls `evaluate`.
 
 An LLM can judge complexity better than rules, at the price of an extra call on
 every turn (cost and latency, which partly defeats the point). Semente does not
-ship one; this is a starting point. It keeps the heuristic as a fallback when
-the judge fails:
+ship one; this is a starting point. A judge can fail in two ways: the call raises, or it returns
+something that is not a route (for example an error payload as the reply text). The example treats both the same
+way and falls back to the heuristic whenever the reply is not exactly `heavy` or `primary`:
 
 ```python
 from semente.async_utils import arun_agent
@@ -256,21 +257,25 @@ class LlmEvaluator(ComplexityEvaluator):
         self._heuristic = HeuristicEvaluator()
 
     @staticmethod
-    def _parse(text: str) -> str:
-        return "heavy" if "heavy" in text.lower() else "primary"
+    def _parse(text: str) -> str | None:
+        """The judge's route, or None when the answer is anything but exactly one of the two words
+        (an error payload, an empty reply, free text)."""
+        answer = (text or "").strip().lower().strip(".")
+        return answer if answer in ("heavy", "primary") else None
 
     def evaluate(self, ctx):
         try:
-            return self._parse(self._judge.run(AgentInput(text=ctx.text)).content)
+            route = self._parse(self._judge.run(AgentInput(text=ctx.text)).content)
         except Exception:
-            return self._heuristic.evaluate(ctx)
+            route = None
+        return route or self._heuristic.evaluate(ctx)
 
     async def aevaluate(self, ctx):
         try:
-            turn = await arun_agent(self._judge, AgentInput(text=ctx.text))
-            return self._parse(turn.content)
+            route = self._parse((await arun_agent(self._judge, AgentInput(text=ctx.text))).content)
         except Exception:
-            return self._heuristic.evaluate(ctx)
+            route = None
+        return route or self._heuristic.evaluate(ctx)
 ```
 
 ## Thinking

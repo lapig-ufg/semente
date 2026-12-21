@@ -238,8 +238,9 @@ completo). Sobrescreva `aevaluate` para trabalho assíncrono; o padrão chama
 
 Um LLM pode julgar a complexidade melhor que regras, ao preço de uma chamada
 extra em todo turno (custo e latência, o que anula parte do objetivo). O Semente
-não inclui um; este é um ponto de partida. Ele mantém a heurística como reserva
-quando o juiz falha:
+não inclui um; este é um ponto de partida. Um juiz pode falhar de duas formas: a chamada lança exceção, ou
+devolve algo que não é uma rota (por exemplo um payload de erro como texto da resposta). O exemplo trata as
+duas do mesmo jeito e usa a heurística sempre que a resposta não for exatamente `heavy` ou `primary`:
 
 ```python
 from semente.async_utils import arun_agent
@@ -261,21 +262,25 @@ class LlmEvaluator(ComplexityEvaluator):
         self._heuristic = HeuristicEvaluator()
 
     @staticmethod
-    def _parse(text: str) -> str:
-        return "heavy" if "heavy" in text.lower() else "primary"
+    def _parse(text: str) -> str | None:
+        """The judge's route, or None when the answer is anything but exactly one of the two words
+        (an error payload, an empty reply, free text)."""
+        answer = (text or "").strip().lower().strip(".")
+        return answer if answer in ("heavy", "primary") else None
 
     def evaluate(self, ctx):
         try:
-            return self._parse(self._judge.run(AgentInput(text=ctx.text)).content)
+            route = self._parse(self._judge.run(AgentInput(text=ctx.text)).content)
         except Exception:
-            return self._heuristic.evaluate(ctx)
+            route = None
+        return route or self._heuristic.evaluate(ctx)
 
     async def aevaluate(self, ctx):
         try:
-            turn = await arun_agent(self._judge, AgentInput(text=ctx.text))
-            return self._parse(turn.content)
+            route = self._parse((await arun_agent(self._judge, AgentInput(text=ctx.text))).content)
         except Exception:
-            return self._heuristic.evaluate(ctx)
+            route = None
+        return route or self._heuristic.evaluate(ctx)
 ```
 
 ## Thinking
