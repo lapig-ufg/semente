@@ -121,7 +121,9 @@ devolvem as fontes habilitadas por prioridade, a partir de:
 
 Sem `manifest`, ele é lido de `SEMENTE_MANIFEST` ou `./semente.yaml` (ausente:
 silencioso; quebrado: aviso no log). Chaves desconhecidas são ignoradas com
-aviso. Registre suas fontes quando o seu domínio for importado.
+aviso. Registre suas fontes quando o seu domínio for importado. `registered_keys()` lista toda chave registrada
+(habilitada ou não); `create_feature(..., source="chave")` e o `location_pin` do WhatsApp consultam uma fonte
+registrada de forma explícita (veja [Feições](features.md) e [Canais](channels.md#pinos-de-localizacao)).
 
 ```yaml
 property_sources: [registry, buffer]

@@ -193,6 +193,19 @@ a2a:
       examples: [What is the Harness?]
 ```
 
+## WhatsApp location pin
+
+Optional `whatsapp` block. `location_pin` picks the `FeatureSource` and feature type that a
+location pin received on WhatsApp registers; both are validated at startup. The `Whatsapp(...)`
+constructor parameters override it. See [Channels](/guide/channels#location-pins).
+
+```yaml
+whatsapp:
+  location_pin:
+    source: plots        # a registered FeatureSource key
+    feature_type: farm   # optional when exactly one feature type is declared
+```
+
 ## Environment variables
 
 Semente reads configuration from a `.env` file in the working directory

@@ -121,7 +121,9 @@ enabled sources in priority order, from:
 
 Without a `manifest`, it is read from `SEMENTE_MANIFEST` or `./semente.yaml` (missing:
 silent; broken: a logged warning). Unknown keys are skipped with a warning. Register
-your sources when your domain is imported.
+your sources when your domain is imported. `registered_keys()` lists every registered key (enabled or not);
+`create_feature(..., source="key")` and the WhatsApp `location_pin` query one registered source explicitly (see
+[Features](features.md) and [Channels](channels.md#location-pins)).
 
 ```yaml
 property_sources: [registry, buffer]

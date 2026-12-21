@@ -21,3 +21,9 @@ feature_types:
       herd_size: {type: int, default: 0, description: Head of cattle}
       crop: {type: str, choices: [soy, corn, pasture]}
       irrigated: bool
+# WhatsApp location pins register a "farm" through the "plots" geo file source. Inert here: the only
+# enabled channel is streamlit; add "whatsapp" to channels to use it (docs: Channels > Location pins).
+whatsapp:
+  location_pin:
+    source: plots
+    feature_type: farm

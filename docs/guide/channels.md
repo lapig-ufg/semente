@@ -69,6 +69,69 @@ ngrok http 3000
 
 Point the WhatsApp webhook URL at the ngrok HTTPS URL.
 
+### Location pins
+
+When a user sends a location pin, the channel turns it into a message for the agent. By default
+it is the fixed text `I want to register my property at coordinates Lat: <lat> Long: <lon>.`
+
+To make a pin register a feature of a type you choose, through a `FeatureSource` you choose
+(see [Features](/guide/features) and [Property sources](/guide/property-sources)), set it
+in the manifest:
+
+```yaml
+feature_types:
+  farm:
+    description: A rural property registered by the user
+    attributes:
+      owner_name: {type: str, required: true}
+whatsapp:
+  location_pin:
+    source: plots        # a registered FeatureSource key (@feature_source, geo_files, buffer, ...)
+    feature_type: farm   # optional when exactly one feature type is declared
+```
+
+or with parameters, which win over the manifest:
+
+```python
+from semente.build import build_app
+from semente.channels.messaging.whatsapp import Whatsapp
+
+app = build_app(
+    "semente.yaml",
+    channels=[Whatsapp(location_source="plots", location_feature_type="farm")],
+)
+```
+
+What happens on a pin:
+
+1. The pin becomes a message that tells the agent to call `create_feature` with that
+   `feature_type`, the coordinates and `source="plots"`. The agent runs through the whole
+   harness pipeline (terms acceptance, onboarding gates, guardrails, history); the channel
+   does not create features on its own.
+2. `create_feature` with a `source` asks **only that source** for the polygon at the point,
+   even if it is not in `property_sources`.
+
+Validated at startup (`build_app` raises a `ValueError` with the reason otherwise):
+
+- the source must be registered (the message lists the registered keys);
+- `feature_types` must be declared in `semente.yaml`;
+- `feature_type` must be declared, or omitted when exactly one type exists.
+
+A source that is registered but not listed in `property_sources` only logs a warning.
+Without `whatsapp.location_pin` and without parameters, nothing changes.
+
+The texts live in the `whatsapp` group of [`hooks.yml`](/guide/prompts#hooks-yml), so they can be
+localized. For example, in `prompts/pt/hooks.yml`:
+
+```yaml
+whatsapp:
+  location_pin_default: "Quero cadastrar minha propriedade nas coordenadas Lat: {latitude} Long: {longitude}."
+  location_pin_feature: |
+    Enviei um pino de localização em Lat: {latitude} Long: {longitude}. Cadastre como "{feature_type}"
+    ({feature_description}): chame create_feature com feature_type="{feature_type}",
+    latitude={latitude}, longitude={longitude} e source="{source}".
+```
+
 ## A2A
 
 The A2A interface exposes the agent over the

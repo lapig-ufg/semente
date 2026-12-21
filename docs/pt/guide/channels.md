@@ -69,6 +69,69 @@ ngrok http 3000
 
 Aponte a URL do webhook do WhatsApp para a URL HTTPS do ngrok.
 
+### Pinos de localização
+
+Quando o usuário envia um pino de localização, o canal o transforma em uma mensagem para o agente.
+Por padrão é o texto fixo `I want to register my property at coordinates Lat: <lat> Long: <lon>.`
+
+Para que o pino cadastre uma feição do tipo que você escolher, por meio de um `FeatureSource`
+que você escolher (veja [Feições](/pt/guide/features) e [Fontes de Propriedade](/pt/guide/property-sources)),
+configure no manifesto:
+
+```yaml
+feature_types:
+  farm:
+    description: Uma propriedade rural cadastrada pelo usuário
+    attributes:
+      owner_name: {type: str, required: true}
+whatsapp:
+  location_pin:
+    source: plots        # chave de um FeatureSource registrado (@feature_source, geo_files, buffer, ...)
+    feature_type: farm   # opcional quando há exatamente um tipo de feição declarado
+```
+
+ou por parâmetros, que vencem o manifesto:
+
+```python
+from semente.build import build_app
+from semente.channels.messaging.whatsapp import Whatsapp
+
+app = build_app(
+    "semente.yaml",
+    channels=[Whatsapp(location_source="plots", location_feature_type="farm")],
+)
+```
+
+O que acontece com um pino:
+
+1. O pino vira uma mensagem que instrui o agente a chamar `create_feature` com esse
+   `feature_type`, as coordenadas e `source="plots"`. O agente passa por todo o pipeline do
+   harness (aceite dos termos, gates de onboarding, guardrails, histórico); o canal não cria
+   feições por conta própria.
+2. `create_feature` com `source` consulta **somente essa fonte** pelo polígono no ponto, mesmo
+   que ela não esteja em `property_sources`.
+
+Validado na inicialização (`build_app` lança um `ValueError` com o motivo caso contrário):
+
+- a fonte precisa estar registrada (a mensagem lista as chaves registradas);
+- `feature_types` precisa estar declarado no `semente.yaml`;
+- `feature_type` precisa estar declarado, ou omitido quando existe exatamente um tipo.
+
+Uma fonte registrada mas fora de `property_sources` só gera um aviso no log. Sem
+`whatsapp.location_pin` e sem parâmetros, nada muda.
+
+Os textos ficam no grupo `whatsapp` do [`hooks.yml`](/pt/guide/prompts#hooks-yml), então podem ser
+localizados. Por exemplo, em `prompts/pt/hooks.yml`:
+
+```yaml
+whatsapp:
+  location_pin_default: "Quero cadastrar minha propriedade nas coordenadas Lat: {latitude} Long: {longitude}."
+  location_pin_feature: |
+    Enviei um pino de localização em Lat: {latitude} Long: {longitude}. Cadastre como "{feature_type}"
+    ({feature_description}): chame create_feature com feature_type="{feature_type}",
+    latitude={latitude}, longitude={longitude} e source="{source}".
+```
+
 ## A2A
 
 A interface A2A expõe o agente pelo

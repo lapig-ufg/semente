@@ -79,7 +79,13 @@ Messages returned or injected by validation hooks:
 tool_hooks:
   missing_required_state: "The required information is not available yet."
   media_already_delivered: "That media was already delivered in this session."
+whatsapp:
+  location_pin_default: "I want to register my property at coordinates Lat: {latitude} Long: {longitude}."
 ```
+
+The `whatsapp` group holds the text of a received location pin: `location_pin_default` (no
+FeatureSource configured) and `location_pin_feature` (see
+[Channels](/guide/channels#location-pins)).
 
 ## Localization
 

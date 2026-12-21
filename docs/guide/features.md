@@ -106,7 +106,9 @@ In app code, `configure(manifest)` builds the process-wide manager from the mani
 
 - `id=` is optional (default: a random hex id, at most 64 characters). Reusing an id
   raises `DuplicateFeatureError`, also under concurrent creates.
-- Give either `geometry` or **both** `latitude` and `longitude`; latitude without longitude is an error.
+- Give either `geometry` or **both** `latitude` and `longitude`; latitude without longitude is an error. The optional `source` (only with coordinates) restricts the lookup to that one
+source key, even if it is not enabled; an unregistered key is an error. WhatsApp location pins use it, see
+[Channels](/guide/channels#location-pins).
   Coordinates must be numbers within -90..90 / -180..180 (`FeatureValidationError` otherwise).
 - In `update`, a `None` attribute value resets it to its default (or leaves an optional attribute
   unset); a required attribute cannot be `None`.
@@ -135,7 +137,7 @@ concurrent updates of the same feature from different processes are last-writer-
 
 | Tool | Arguments |
 |---|---|
-| `create_feature` | `feature_type: str`, `name: str = ""`, `attributes_json: str = "{}"`, `latitude: float = None`, `longitude: float = None` |
+| `create_feature` | `feature_type: str`, `name: str = ""`, `attributes_json: str = "{}"`, `latitude: float = None`, `longitude: float = None`, `source: str = ""` |
 | `get_feature` | `feature_id: str` |
 | `list_features` | `feature_type: str = ""` |
 | `update_feature` | `feature_id: str`, `name: str = ""`, `attributes_json: str = "{}"`, `use_geo_input: bool = False` |

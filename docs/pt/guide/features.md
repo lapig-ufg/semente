@@ -140,7 +140,7 @@ atualizações concorrentes da mesma feição vindas de processos diferentes seg
 
 | Ferramenta | Argumentos |
 |---|---|
-| `create_feature` | `feature_type: str`, `name: str = ""`, `attributes_json: str = "{}"`, `latitude: float = None`, `longitude: float = None` |
+| `create_feature` | `feature_type: str`, `name: str = ""`, `attributes_json: str = "{}"`, `latitude: float = None`, `longitude: float = None`, `source: str = ""` |
 | `get_feature` | `feature_id: str` |
 | `list_features` | `feature_type: str = ""` |
 | `update_feature` | `feature_id: str`, `name: str = ""`, `attributes_json: str = "{}"`, `use_geo_input: bool = False` |
@@ -149,7 +149,9 @@ atualizações concorrentes da mesma feição vindas de processos diferentes seg
 `attributes_json` é uma **string** JSON (até 10000 caracteres), não um objeto: alguns engines rejeitam
 schemas de ferramenta com tipo objeto. `create_feature` com latitude e longitude resolve a ROI pelas fontes;
 **sem** coordenadas usa o arquivo geoespacial enviado no mesmo turno (`source` fica `geo_input`); latitude
-sem longitude é erro. `update_feature` com `use_geo_input=True` troca a geometria pelo polígono desse
+sem longitude é erro. O `source` opcional (só com coordenadas) restringe a busca àquela chave de fonte,
+mesmo que ela não esteja habilitada; uma chave não registrada é erro. Os pinos de localização do WhatsApp o
+usam, veja [Canais](/pt/guide/channels#pinos-de-localizacao). `update_feature` com `use_geo_input=True` troca a geometria pelo polígono desse
 arquivo. As ferramentas devolvem JSON compacto (id, tipo, nome, atributos, fonte, `area_ha`, tipo da
 geometria, bbox, número de vértices; nunca a geometria completa) ou `{"error": "..."}`; nunca levantam exceção.
 

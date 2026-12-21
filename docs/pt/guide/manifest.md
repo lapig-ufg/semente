@@ -195,6 +195,19 @@ a2a:
       examples: [O que é o Harness?]
 ```
 
+## Pino de localização do WhatsApp
+
+Bloco `whatsapp` opcional. `location_pin` escolhe o `FeatureSource` e o tipo de feição que um pino de
+localização recebido no WhatsApp cadastra; ambos são validados na inicialização. Os parâmetros do
+construtor `Whatsapp(...)` o sobrescrevem. Veja [Canais](/pt/guide/channels#pinos-de-localizacao).
+
+```yaml
+whatsapp:
+  location_pin:
+    source: plots        # chave de um FeatureSource registrado
+    feature_type: farm   # opcional quando há exatamente um tipo de feição declarado
+```
+
 ## Variáveis de ambiente
 
 O Semente lê a configuração de um arquivo `.env` no diretório de trabalho
