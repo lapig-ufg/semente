@@ -22,6 +22,9 @@ from semente.tools.types import Input
 class ModelSpec:
     provider: str
     model_id: str
+    # Reasoning ("thinking") effort: None leaves the model untouched; "off",
+    # "minimal"|"low"|"medium"|"high", or an int token budget (>= 0).
+    thinking: str | int | None = None
 
 
 @dataclass

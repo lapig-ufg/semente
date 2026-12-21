@@ -6,6 +6,7 @@ without importing ``semente.build``.
 
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -13,7 +14,9 @@ from typing import Any
 import yaml
 
 from pydantic import BaseModel, Field
-from semente.logging import log_debug, log_info
+import re
+
+from semente.logging import log_debug, log_info, log_warning
 
 
 def _feature_summary(features: dict) -> str:
@@ -70,6 +73,84 @@ def _parse_geo_files(value: Any) -> dict[str, str]:
     if isinstance(value, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in value.items()):
         return dict(value)
     raise ValueError(f"geo_files must be a mapping of name -> file path, got {value!r}")
+
+
+_THINKING_LEVELS = ("off", "minimal", "low", "medium", "high")
+_ROUTE_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
+_RESERVED_ROUTES = ("primary", "fallback")
+_MODEL_KEYS = {"provider", "id", "thinking"}
+_MODELS_KEYS = {"primary", "fallback", "routes", "router"}
+
+
+def _check_thinking(path: str, value: Any) -> None:
+    """``thinking`` is None, an int budget >= 0 (not bool), or a known level."""
+    if value is None:
+        return
+    if isinstance(value, bool):
+        raise ValueError(f"{path}.thinking must be one of {list(_THINKING_LEVELS)} or an int >= 0, got {value!r}")
+    if isinstance(value, int):
+        if value < 0:
+            raise ValueError(f"{path}.thinking must be one of {list(_THINKING_LEVELS)} or an int >= 0, got {value!r}")
+        return
+    if isinstance(value, str) and value in _THINKING_LEVELS:
+        return
+    raise ValueError(f"{path}.thinking must be one of {list(_THINKING_LEVELS)} or an int >= 0, got {value!r}")
+
+
+def _check_model_entry(path: str, entry: Any, *, required: bool) -> None:
+    if not isinstance(entry, dict):
+        raise ValueError(f"{path} must be a mapping, got {entry!r}")
+    for key in entry:
+        if key not in _MODEL_KEYS:
+            log_warning(f"manifest: unknown key {key!r} under {path} (ignored)")
+    if required:
+        for key in ("provider", "id"):
+            if not isinstance(entry.get(key), str) or not entry.get(key):
+                raise ValueError(f"{path}.{key} is required and must be a non-empty string")
+    _check_thinking(path, entry.get("thinking"))
+
+
+def _parse_models(value: Any) -> dict[str, Any]:
+    """Validate the ``models`` block; returns the raw mapping so it round-trips.
+
+    ``primary``/``fallback`` keep their lenient shape (defaults apply when
+    ``provider``/``id`` are missing). ``routes`` entries are named extra
+    models; ``router`` picks the evaluator that chooses among them.
+    """
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ValueError("models must be a mapping")
+    for key in value:
+        if key not in _MODELS_KEYS:
+            log_warning(f"manifest: unknown key {key!r} under models (ignored)")
+    for role in ("primary", "fallback"):
+        if value.get(role) is not None:
+            _check_model_entry(f"models.{role}", value[role], required=False)
+    routes = value.get("routes")
+    if routes is not None:
+        if not isinstance(routes, dict):
+            raise ValueError("models.routes must be a mapping of name -> model")
+        for name, entry in routes.items():
+            if not isinstance(name, str) or not _ROUTE_NAME.match(name):
+                raise ValueError(f"models.routes: invalid route name {name!r} (use lowercase letters, digits and _)")
+            if name in _RESERVED_ROUTES:
+                raise ValueError(f"models.routes: {name!r} is reserved (use models.{name} instead)")
+            _check_model_entry(f"models.routes.{name}", entry, required=True)
+    router = value.get("router")
+    if router is not None:
+        if not isinstance(router, dict):
+            raise ValueError("models.router must be a mapping")
+        if not routes:
+            raise ValueError("models.router requires models.routes")
+        if "evaluator" in router and not isinstance(router["evaluator"], str):
+            raise ValueError("models.router.evaluator must be a string")
+        if router.get("options") is not None and not isinstance(router["options"], dict):
+            raise ValueError("models.router.options must be a mapping")
+        for key in router:
+            if key not in ("evaluator", "options"):
+                log_warning(f"manifest: unknown key {key!r} under models.router (ignored)")
+    return value
 
 
 @dataclass
@@ -142,7 +223,7 @@ class Manifest:
             interfaces=interfaces,
             gates=gates,
             features=features_data,
-            models=data.get("models", {}),
+            models=_parse_models(data.get("models")),
             a2a=data.get("a2a") or {},
             property_sources=_parse_property_sources(data.get("property_sources")),
             feature_types=feature_types,
@@ -183,7 +264,7 @@ class Manifest:
                 for key, value in self.features.items()
             }
         if self.models:
-            data["models"] = {k: dict(v) for k, v in self.models.items()}
+            data["models"] = copy.deepcopy(self.models)
         if self.a2a:
             data["a2a"] = dict(self.a2a)
         if self.property_sources:

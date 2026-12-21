@@ -86,6 +86,7 @@ def _resolve_model_spec(manifest) -> ModelSpec | None:
         return ModelSpec(
             provider=primary.get("provider", "google"),
             model_id=primary.get("id", "gemini-3.5-flash-lite"),
+            thinking=primary.get("thinking"),
         )
     return None
 
@@ -97,6 +98,7 @@ def _resolve_fallback_model_spec(manifest) -> ModelSpec | None:
         return ModelSpec(
             provider=fb.get("provider", "google"),
             model_id=fb.get("id"),
+            thinking=fb.get("thinking"),
         )
     if config.FALLBACK_MODEL_PROVIDER and config.FALLBACK_MODEL_ID:
         return ModelSpec(
