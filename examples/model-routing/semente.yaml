@@ -1,0 +1,16 @@
+name: model-routing
+language: en
+domain_module: domain
+engine: bare
+channels:
+- streamlit
+models:
+  # "primary" is the light/default route.
+  primary: { provider: echo, id: light }
+  routes:
+    # Extra named models. "heavy" answers the turns the evaluator escalates.
+    heavy: { provider: echo, id: heavy, thinking: high }
+  router:
+    # Custom evaluator registered in domain/__init__.py.
+    evaluator: keyword_or_long
+    options: { min_chars: 200 }
