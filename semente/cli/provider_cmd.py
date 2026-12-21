@@ -33,9 +33,23 @@ console = Console()
 KNOWN_PROVIDERS = list(_PROVIDER_KEYS)
 
 
-def _validate(provider: str) -> None:
-    if provider not in KNOWN_PROVIDERS:
+def _validate(provider: str, *, require_known: bool = False) -> None:
+    """Built-in providers are known here; custom ones are registered in code.
+
+    ``primary``/``fallback`` only write the manifest, so a custom name is
+    accepted with a warning. API keys are only known for built-ins, so
+    ``key`` requires one.
+    """
+    if provider in KNOWN_PROVIDERS:
+        return
+    if require_known:
         sys.exit(f"Unknown provider '{provider}' (available: {', '.join(KNOWN_PROVIDERS)})")
+    console.print(
+        f"[yellow]Warning:[/yellow] '{provider}' is not a built-in provider "
+        f"({', '.join(KNOWN_PROVIDERS)}); register it in code with "
+        "build_app(providers=[...]) or semente.models.register_provider(...), "
+        "otherwise startup fails."
+    )
 
 
 def cmd_provider_ls() -> None:
@@ -146,7 +160,7 @@ def cmd_provider_fallback(provider: str | None, model: str | None = None, disabl
 
 def cmd_provider_key(provider: str, input_fn=None, getpass_fn=None) -> None:
     """Prompt for the provider's secret keys and write them into .env."""
-    _validate(provider)
+    _validate(provider, require_known=True)
     input_fn = input_fn or input
     getpass_fn = getpass_fn or getpass
     # Resolved at call time: the .env lives in the cwd (like load_dotenv), and

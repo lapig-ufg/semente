@@ -43,10 +43,32 @@ def test_primary_writes_manifest_override(app_dir):
     assert manifest.models["primary"] == {"provider": "google", "id": "gemini-2.0-flash"}
 
 
-def test_primary_invalid_provider_exits(app_dir):
+def test_primary_custom_provider_warns_and_writes_manifest(app_dir, capsys):
+    provider_cmd.cmd_provider_primary("anthropic", model="claude-x")
+    out = capsys.readouterr().out
+    assert "not a built-in provider" in out and "register_provider" in out
+    assert _manifest(app_dir).models["primary"] == {"provider": "anthropic", "id": "claude-x"}
+
+
+def test_fallback_custom_provider_warns(app_dir, capsys):
+    provider_cmd.cmd_provider_fallback("anthropic", model="m")
+    assert "not a built-in provider" in capsys.readouterr().out
+    assert _manifest(app_dir).models["fallback"]["provider"] == "anthropic"
+
+
+def test_key_for_custom_provider_still_exits(app_dir):
     with pytest.raises(SystemExit) as exc:
-        provider_cmd.cmd_provider_primary("anthropic")
+        provider_cmd.cmd_provider_key("anthropic")
     assert "google" in str(exc.value.code)  # the message lists valid providers
+
+
+def test_wizard_key_blocks_match_builtin_provider_env_keys():
+    from semente.configs.wizard import _PROVIDER_KEYS
+    from semente.models import GoogleProvider, OllamaProvider
+
+    assert _PROVIDER_KEYS == {
+        p.name: list(p.env_keys) for p in (GoogleProvider(), OllamaProvider())
+    }
 
 
 def test_primary_without_model_keeps_id(app_dir, capsys):
