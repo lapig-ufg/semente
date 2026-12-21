@@ -458,3 +458,15 @@ def test_ctor_location_source_on_a_channel_that_is_not_enabled_warns(tmp_path, m
     warnings.clear()
     build_app(path, channels=[Whatsapp()], interfaces=[])
     assert not warnings
+
+
+def test_huge_integer_coordinate_is_dropped_not_a_crash():
+    assert extract_message_content(pin_message(10**400, 0)) is None
+    assert extract_message_content(pin_message(0, -(10**400))) is None
+
+
+def test_empty_feature_description_leaves_no_empty_parentheses():
+    text = location_text(-16.6, -49.2, LocationPin("plots", "farm", ""))
+    assert "()" not in text and '"farm":' in text
+    assert "(A rural property)" in location_text(-16.6, -49.2, LocationPin("plots", "farm", "A rural property"))
+    assert location_text(-16.6, -49.2, None) == LEGACY.format(lat=-16.6, lon=-49.2)  # default untouched

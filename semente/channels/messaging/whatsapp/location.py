@@ -123,10 +123,12 @@ def location_text(latitude: Any, longitude: Any, pin: Optional[LocationPin]) -> 
         return get_hook_text("whatsapp", "location_pin_default").format(
             latitude=latitude, longitude=longitude
         )
-    return get_hook_text("whatsapp", "location_pin_feature").format(
+    text = get_hook_text("whatsapp", "location_pin_feature").format(
         latitude=latitude,
         longitude=longitude,
         feature_type=pin.feature_type,
         feature_description=pin.feature_description,
         source=pin.source,
     )
+    # No description: drop the empty "()" the default template would otherwise leave behind.
+    return text if pin.feature_description else text.replace(" ()", "")

@@ -133,7 +133,7 @@ def _coordinate(value: Any, limit: float) -> Optional[Union[int, float]]:
         return None
     try:
         number = float(value)
-    except ValueError:
+    except (ValueError, OverflowError):  # OverflowError: ints beyond float range
         return None
     if not math.isfinite(number) or abs(number) > limit:
         return None
