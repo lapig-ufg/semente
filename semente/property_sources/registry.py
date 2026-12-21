@@ -38,6 +38,23 @@ def get_source(key: str) -> PropertySource:
     return _instances[key]
 
 
+_pinned_source: Optional[str] = None
+
+
+def set_pinned_source(key: Optional[str]) -> None:
+    """Publish the WhatsApp location pin's effective source (constructor over manifest), or None.
+
+    The ``create_feature`` tool allowlist reads it lazily, so it also covers a source that is
+    not in ``property_sources`` and that was configured only by ``Whatsapp(location_source=...)``.
+    """
+    global _pinned_source
+    _pinned_source = key or None
+
+
+def pinned_source() -> Optional[str]:
+    return _pinned_source
+
+
 def registered_keys() -> list[str]:
     """Sorted keys of every registered source (enabled or not)."""
     return sorted(_factories)

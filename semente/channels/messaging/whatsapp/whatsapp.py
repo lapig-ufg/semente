@@ -14,6 +14,7 @@ from fastapi.routing import APIRouter
 from semente.channels.base import Channel
 from semente.channels.messaging.whatsapp.location import LocationPin, resolve_location_pin, validate_location_texts
 from semente.channels.messaging.whatsapp.router import attach_routes
+from semente.property_sources import set_pinned_source
 
 
 class Whatsapp(Channel):
@@ -75,6 +76,7 @@ class Whatsapp(Channel):
             self.location_feature_type or configured.get("feature_type"),
             manifest,
         )
+        set_pinned_source(self._location_pin.source if self._location_pin else None)
         app.include_router(self.get_router())
 
     def get_router(self) -> APIRouter:

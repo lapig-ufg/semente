@@ -351,3 +351,64 @@ def test_bad_template_fails_build_app_not_the_first_pin(tmp_path, monkeypatch, w
     use_hooks(tmp_path, {"location_pin_feature": "{sauce}"})
     with pytest.raises(ValueError, match="unknown placeholder.*sauce"):
         build_app(write_manifest(tmp_path), channels=[Whatsapp()], interfaces=[])
+
+
+# ---- the effective pin source (constructor > manifest) is what the tool allowlist honors -------------
+
+@pytest.fixture(autouse=True)
+def _reset_pinned_source():
+    from semente.property_sources import set_pinned_source
+
+    set_pinned_source(None)
+    yield
+    set_pinned_source(None)
+
+
+def agent_tools(manifest_obj):
+    from semente.agents.build_agent import _with_features
+    from semente.backends.base import AgentSpec
+
+    spec = _with_features(AgentSpec(name="a", instructions=lambda c: "x", tools=[]), manifest_obj)
+    return {t.name: t for t in spec.tools}
+
+
+def create_call(tools, source):
+    return json.loads(run_tool(
+        tools["create_feature"],
+        {"feature_type": "farm", "attributes_json": '{"owner_name": "Ana"}', "latitude": -16.605,
+         "longitude": -49.265, "source": source},
+        StateContext({}, user_id="u1", run_input=Input()),
+        {"images": [], "audios": [], "videos": [], "files": []},
+    ))
+
+
+def mounted(tmp_path, monkeypatch, channel, **extra):
+    feature_source("plots")(lambda lat, lon: SQUARE)
+    feature_source("pinsrc")(lambda lat, lon: OTHER)
+    monkeypatch.setenv("WHATSAPP_ACCESS_TOKEN", "token")
+    monkeypatch.setenv("WHATSAPP_PHONE_NUMBER_ID", "123")
+    patch_harness(monkeypatch)
+    path = write_manifest(tmp_path, property_sources=["plots"], **extra)
+    build_app(path, channels=[channel], interfaces=[])
+    return agent_tools(Manifest.load(path))
+
+
+def test_constructor_source_outside_property_sources_works_through_the_real_tool(tmp_path, monkeypatch):
+    tools = mounted(tmp_path, monkeypatch, Whatsapp(location_source="pinsrc", location_feature_type="farm"))
+    assert create_call(tools, "pinsrc")["feature"]["source"] == "pinsrc"
+    assert "not allowed" in create_call(tools, "buffer")["error"]
+
+
+def test_manifest_only_pin_still_works(tmp_path, monkeypatch):
+    tools = mounted(tmp_path, monkeypatch, Whatsapp(),
+                    whatsapp={"location_pin": {"source": "pinsrc", "feature_type": "farm"}})
+    assert create_call(tools, "pinsrc")["feature"]["source"] == "pinsrc"
+    assert "not allowed" in create_call(tools, "buffer")["error"]
+
+
+def test_constructor_wins_and_only_the_effective_source_is_allowed(tmp_path, monkeypatch):
+    feature_source("third")(lambda lat, lon: OTHER)
+    tools = mounted(tmp_path, monkeypatch, Whatsapp(location_source="pinsrc"),
+                    whatsapp={"location_pin": {"source": "third", "feature_type": "farm"}})
+    assert create_call(tools, "pinsrc")["feature"]["source"] == "pinsrc"
+    assert "not allowed" in create_call(tools, "third")["error"]
