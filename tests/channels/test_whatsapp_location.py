@@ -311,3 +311,43 @@ def test_missing_or_malformed_location_payload_is_ignored():
 ])
 def test_valid_coordinates_keep_the_default_text(lat, lon, expected):
     assert extract_message_content(pin_message(lat, lon)).text == f"I want to register my property at coordinates {expected}"
+
+
+# ---- templates are validated at startup --------------------------------------------------------------
+
+def use_hooks(tmp_path, group):
+    d = tmp_path / "hooks_dir"
+    d.mkdir(exist_ok=True)
+    (d / "hooks.yml").write_text(yaml.safe_dump({"whatsapp": group}), encoding="utf-8")
+    prompts_module.set_prompts_dir(d)
+
+
+def test_default_templates_validate():
+    from semente.channels.messaging.whatsapp.location import validate_location_texts
+
+    validate_location_texts()
+
+
+@pytest.mark.parametrize(
+    "group",
+    [
+        {"location_pin_feature": "Register at {latitude} using {sauce}"},
+        {"location_pin_default": "Lat {latitude} {source}"},  # valid for the feature text only
+        {"location_pin_default": "Lat {latitude"},  # broken syntax
+        {"location_pin_feature": "{latitude.__class__} x"},
+        {"location_pin_feature": "{0} positional"},
+    ],
+)
+def test_bad_templates_fail_with_the_valid_placeholders(tmp_path, group):
+    from semente.channels.messaging.whatsapp.location import validate_location_texts
+
+    use_hooks(tmp_path, group)
+    with pytest.raises(ValueError, match=r"valid placeholders: .*latitude"):
+        validate_location_texts()
+
+
+def test_bad_template_fails_build_app_not_the_first_pin(tmp_path, monkeypatch, whatsapp_env):
+    patch_harness(monkeypatch)
+    use_hooks(tmp_path, {"location_pin_feature": "{sauce}"})
+    with pytest.raises(ValueError, match="unknown placeholder.*sauce"):
+        build_app(write_manifest(tmp_path), channels=[Whatsapp()], interfaces=[])

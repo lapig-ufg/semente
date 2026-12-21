@@ -12,7 +12,7 @@ from typing import List, Optional
 from fastapi.routing import APIRouter
 
 from semente.channels.base import Channel
-from semente.channels.messaging.whatsapp.location import LocationPin, resolve_location_pin
+from semente.channels.messaging.whatsapp.location import LocationPin, resolve_location_pin, validate_location_texts
 from semente.channels.messaging.whatsapp.router import attach_routes
 
 
@@ -67,6 +67,7 @@ class Whatsapp(Channel):
         """Bind the harness (when not supplied) and mount the webhook router."""
         if self.agent is None:
             self.agent = harness
+        validate_location_texts()
         configured = (getattr(manifest, "whatsapp", None) or {}).get("location_pin") or {}
         # The constructor argument wins over the manifest, key by key.
         self._location_pin = resolve_location_pin(

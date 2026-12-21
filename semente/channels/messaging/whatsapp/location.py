@@ -10,6 +10,7 @@ the harness pipeline (terms, onboarding gates, guardrails, history) intact.
 
 from __future__ import annotations
 
+import string
 from dataclasses import dataclass
 from typing import Any, Optional
 
@@ -80,6 +81,38 @@ def resolve_location_pin(
             )
     log_info(f"whatsapp location pin: source={source} feature_type={feature_type}")
     return LocationPin(source=source, feature_type=feature_type, feature_description=description)
+
+
+_PLACEHOLDERS = {
+    "location_pin_default": ("latitude", "longitude"),
+    "location_pin_feature": ("latitude", "longitude", "feature_type", "feature_description", "source"),
+}
+
+
+def validate_location_texts() -> None:
+    """Fail at startup (not when the first pin arrives) if a pin template cannot be formatted.
+
+    Raises:
+        ValueError: a ``whatsapp.location_pin_*`` text in ``hooks.yml`` uses an unknown placeholder or is
+            not valid ``str.format`` syntax; the message lists the valid placeholders.
+    """
+    for key, valid in _PLACEHOLDERS.items():
+        template = get_hook_text("whatsapp", key)
+        try:
+            fields = [name for _, name, _, _ in string.Formatter().parse(template) if name is not None]
+            unknown = sorted({f for f in fields if f not in valid})
+            if not unknown:
+                template.format(**{name: "0" for name in valid})
+        except (ValueError, IndexError, KeyError, AttributeError) as exc:
+            raise ValueError(
+                f"hooks.yml whatsapp.{key} is not a valid template ({exc}); "
+                f"valid placeholders: {', '.join(valid)}"
+            ) from exc
+        if unknown:
+            raise ValueError(
+                f"hooks.yml whatsapp.{key} uses unknown placeholder(s) {', '.join(unknown)}; "
+                f"valid placeholders: {', '.join(valid)}"
+            )
 
 
 def location_text(latitude: Any, longitude: Any, pin: Optional[LocationPin]) -> str:
