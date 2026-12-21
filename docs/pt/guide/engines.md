@@ -65,6 +65,10 @@ Ou pelas variáveis de ambiente `FALLBACK_MODEL_PROVIDER` / `FALLBACK_MODEL_ID`.
 nova tentativa é agnóstica de engine (`FallbackAgent` envolve quaisquer duas
 instâncias de `Agent`).
 
+O `provider` é resolvido pelo registro de provedores de modelo, então provedores
+customizados funcionam em toda engine que eles implementam; veja
+[Modelos](/pt/guide/models#provedores). O `ollama` é nativo apenas no agno.
+
 ## Matriz de capacidades
 
 | Capacidade | agno | adk | bare |

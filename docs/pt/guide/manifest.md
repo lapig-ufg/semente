@@ -155,6 +155,9 @@ models:
   fallback: { provider: ollama, id: gemma4:31b-cloud }
 ```
 
+`provider` aceita qualquer nome registrado, não só `google` e `ollama`; veja
+[Modelos](/pt/guide/models#provedores) para escrever e registrar o seu.
+
 ## Card do agente A2A
 
 Bloco `a2a` opcional que personaliza o Agent Card servido pelo

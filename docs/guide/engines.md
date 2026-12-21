@@ -63,6 +63,10 @@ models:
 Or via `FALLBACK_MODEL_PROVIDER` / `FALLBACK_MODEL_ID` env vars. The retry is
 engine-agnostic (`FallbackAgent` wraps any two `Agent` instances).
 
+`provider` is resolved through the model provider registry, so custom providers
+work on every engine they implement; see [Models](/guide/models#providers).
+`ollama` is built in for agno only.
+
 ## Capability matrix
 
 | Capability | agno | adk | bare |
