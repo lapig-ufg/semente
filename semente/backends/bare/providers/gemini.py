@@ -19,6 +19,7 @@ from semente.backends.bare.providers.base import GenerateResult, Provider, ToolC
 from semente.backends.toolkit import tool_schema
 from semente.configs.config import config
 from semente.logging import is_enabled, log_debug, log_error
+from semente.models.thinking import gemini_thinking
 from semente.tools.types import Tool
 
 
@@ -108,10 +109,27 @@ def _media_parts(media: list[dict] | None) -> list:
     return parts
 
 
+def _thinking_config(thinking):
+    """``ThinkingConfig`` for a ``thinking`` setting, or None when unset."""
+    from google.genai.types import ThinkingConfig
+
+    level, budget = gemini_thinking(thinking)
+    if level is not None:
+        return ThinkingConfig(thinking_level=level.upper())
+    if budget is not None:
+        return ThinkingConfig(thinking_budget=budget)
+    return None
+
+
 class GeminiProvider(Provider):
     name = "gemini"
 
-    def __init__(self, api_key: str | None = None, model_id: str | None = None):
+    def __init__(
+        self,
+        api_key: str | None = None,
+        model_id: str | None = None,
+        thinking: str | int | None = None,
+    ):
         from google import genai
 
         api_key = api_key or config.GOOGLE_API_KEY
@@ -119,7 +137,19 @@ class GeminiProvider(Provider):
             raise ValueError("GOOGLE_API_KEY environment variable must be set.")
         self.api_key = api_key
         self.default_model = model_id or config.PRIMARY_MODEL_ID
+        self.thinking = thinking
         self._client = genai.Client(api_key=api_key)
+
+    def _with_thinking(self, config):
+        """Add the thinking config when set; with None the config is untouched."""
+        from google.genai.types import GenerateContentConfig
+
+        thinking_config = _thinking_config(self.thinking)
+        if thinking_config is None:
+            return config
+        config = config or GenerateContentConfig()
+        config.thinking_config = thinking_config
+        return config
 
     def generate(
         self,
@@ -138,6 +168,7 @@ class GeminiProvider(Provider):
             declarations = [_function_declaration(t) for t in tools]
             config = config or GenerateContentConfig()
             config.tools = [GenaiTool(function_declarations=declarations)]
+        config = self._with_thinking(config)
 
         contents: list = list(history or [])
         if message is not None or media:
@@ -194,6 +225,7 @@ class GeminiProvider(Provider):
             declarations = [_function_declaration(t) for t in tools]
             config = config or GenerateContentConfig()
             config.tools = [GenaiTool(function_declarations=declarations)]
+        config = self._with_thinking(config)
 
         contents: list = list(history or [])
         if message is not None or media:

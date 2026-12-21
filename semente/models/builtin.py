@@ -23,7 +23,9 @@ class GoogleProvider(ModelProvider):
     def for_bare(self, spec: ModelSpec) -> Any:
         from semente.backends.bare.providers import GeminiProvider
 
-        return GeminiProvider(model_id=spec.model_id)
+        return GeminiProvider(
+            model_id=spec.model_id, thinking=getattr(spec, "thinking", None)
+        )
 
     def for_adk(self, spec: ModelSpec) -> Any:
         return spec.model_id

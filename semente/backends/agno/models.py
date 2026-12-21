@@ -11,6 +11,7 @@ providers call for the agno engine.
 from __future__ import annotations
 
 from semente.configs.config import config
+from semente.models.thinking import gemini_thinking, ollama_think
 
 
 def gemini_model(model_id: str, thinking=None):
@@ -18,7 +19,13 @@ def gemini_model(model_id: str, thinking=None):
 
     if config.GOOGLE_API_KEY is None:
         raise ValueError("GOOGLE_API_KEY environment variable must be set.")
-    return Gemini(id=model_id, temperature=0.4, api_key=config.GOOGLE_API_KEY)
+    level, budget = gemini_thinking(thinking)
+    extra = {}
+    if level is not None:
+        extra["thinking_level"] = level
+    if budget is not None:
+        extra["thinking_budget"] = budget
+    return Gemini(id=model_id, temperature=0.4, api_key=config.GOOGLE_API_KEY, **extra)
 
 
 def ollama_model(model_id: str, thinking=None):
@@ -26,7 +33,11 @@ def ollama_model(model_id: str, thinking=None):
 
     if config.OLLAMA_API_KEY is None and config.OLLAMA_HOST is not None:
         raise ValueError("OLLAMA_API_KEY environment variable must be set.")
-    return Ollama(id=model_id, host=config.OLLAMA_HOST, api_key=config.OLLAMA_API_KEY)
+    extra = {}
+    think = ollama_think(thinking)
+    if think is not None:
+        extra["request_params"] = {"think": think}
+    return Ollama(id=model_id, host=config.OLLAMA_HOST, api_key=config.OLLAMA_API_KEY, **extra)
 
 
 def build_model(provider: str, model_id: str):
