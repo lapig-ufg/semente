@@ -20,11 +20,11 @@ from agno.media import Image as EImage
 from agno.tools.function import Function
 
 from semente.backends.agno.media import to_engine_media, to_engine_result
-from semente.backends.agno.models import build_model
-from semente.backends.base import Agent, AgentInput, AgentSpec, AgentTurn, EngineBackend
+from semente.backends.base import Agent, AgentInput, AgentSpec, AgentTurn, EngineBackend, ModelSpec
 from semente.backends.toolkit import tool_schema
 from semente.configs.config import config
 from semente.logging import is_enabled, log_debug, log_error, log_info, short
+from semente.models import get_provider
 from semente.tools.types import Input, Tool
 
 _RUN_INPUT_KEY = "__semente_run_input__"
@@ -49,9 +49,8 @@ def _metrics_summary(metrics: Any) -> str:
 
 
 def _build_model(spec_model):
-    if spec_model is None:
-        return build_model(config.PRIMARY_MODEL_PROVIDER, config.PRIMARY_MODEL_ID)
-    return build_model(spec_model.provider, spec_model.model_id)
+    spec = spec_model or ModelSpec(config.PRIMARY_MODEL_PROVIDER, config.PRIMARY_MODEL_ID)
+    return get_provider(spec.provider).build("agno", spec)
 
 
 class _RunInputContext:

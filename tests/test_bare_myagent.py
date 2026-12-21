@@ -293,13 +293,13 @@ def test_backend_routes_chat_and_tool_specs_to_myagent():
 
 def test_backend_routes_rich_specs_to_myagent():
     """Rich specs also route to MyAgent (structured output, multimodal, KB,
-    non-Google models land as plain chat until MyAgent supports them)."""
+    an explicit model goes through the provider registry)."""
     backend = BareBackend()
     rich = [
         AgentSpec(name="t", instructions="s", output_schema=dict),
         AgentSpec(name="t", instructions="s", multimodal_in=True),
         AgentSpec(name="t", instructions="s", knowledge=object()),
-        AgentSpec(name="t", instructions="s", model=ModelSpec(provider="ollama", model_id="m")),
+        AgentSpec(name="t", instructions="s", model=ModelSpec(provider="google", model_id="m")),
     ]
     for spec in rich:
         assert isinstance(backend.build_agent(spec), MyAgent), spec

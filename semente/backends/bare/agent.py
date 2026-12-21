@@ -454,8 +454,14 @@ class MyAgent:
     @classmethod
     def from_spec(cls, spec: AgentSpec) -> MyAgent:
         """Build from the engine-neutral ``AgentSpec``."""
+        provider = None
+        if spec.model:
+            from semente.models import get_provider
+
+            provider = get_provider(spec.model.provider).build("bare", spec.model)
         return cls(
             instructions=spec.instructions,
+            provider=provider,
             model_id=spec.model.model_id if spec.model else None,
             tools=spec.tools or None,
             name=spec.name,

@@ -16,6 +16,7 @@ from semente.configs.config import config
 from semente.configs.prompts import get_agent_config
 from semente.domain import DomainSpec
 from semente.logging import log_debug
+from semente.models import UnknownProviderError, UnsupportedEngineError
 from semente.schemas.user_persona import UserPersona
 
 
@@ -189,6 +190,14 @@ def _tools_summary(tools) -> str:
     return f"{len(list(tools or []))}" + (f" names={','.join(names)}" if names else "")
 
 
+def _build(backend, spec: AgentSpec, role: str):
+    """Build one agent; registry errors name the manifest key (``models.<role>``)."""
+    try:
+        return backend.build_agent(spec)
+    except (UnknownProviderError, UnsupportedEngineError) as exc:
+        raise ValueError(f"models.{role}: {exc}") from exc
+
+
 def build_agent(domain_spec: DomainSpec, manifest: Any = None):
     """Assemble the single agent for a domain via the selected engine backend.
 
@@ -222,7 +231,7 @@ def build_agent(domain_spec: DomainSpec, manifest: Any = None):
         f"skills={'yes' if spec.skills is not None else 'no'} "
         f"knowledge={'yes' if spec.knowledge is not None else 'no'}"
     )
-    primary = backend.build_agent(spec)
+    primary = _build(backend, spec, "primary")
 
     fallback_spec = _resolve_fallback_model_spec(manifest)
     if fallback_spec is None:
@@ -235,5 +244,5 @@ def build_agent(domain_spec: DomainSpec, manifest: Any = None):
     log_debug(
         f"build_agent fallback model={fallback_spec.provider}/{fallback_spec.model_id}"
     )
-    fallback = backend.build_agent(replace(spec, model=fallback_spec))
+    fallback = _build(backend, replace(spec, model=fallback_spec), "fallback")
     return FallbackAgent(primary, fallback)

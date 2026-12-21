@@ -197,7 +197,13 @@ class AdkAgentAdapter:
         self.spec = spec
         self.app_name = app_name
         self.name = spec.name
-        self.model = spec.model.model_id if spec.model else "gemini-2.5-flash"
+        if spec.model:
+            from semente.models import get_provider
+
+            self._model = get_provider(spec.model.provider).build("adk", spec.model)
+            self.model = spec.model.model_id
+        else:
+            self._model = self.model = "gemini-2.5-flash"
 
     def _resolve_tools(
         self,
@@ -253,6 +259,7 @@ class AdkAgentAdapter:
             return text
 
         model = self.model
+        llm_model = self._model
 
         tools = self._resolve_tools(
             state,
@@ -279,7 +286,7 @@ class AdkAgentAdapter:
         )
 
         agent = LlmAgent(
-            model=model,
+            model=llm_model,
             name=_sanitize_name(self.spec.name),
             instruction=instruction_provider,
             tools=tools,
@@ -402,6 +409,7 @@ class AdkAgentAdapter:
             return text
 
         model = self.model
+        llm_model = self._model
         tools = self._resolve_tools(
             state,
             media_bag,
@@ -423,7 +431,7 @@ class AdkAgentAdapter:
         )
 
         agent = LlmAgent(
-            model=model,
+            model=llm_model,
             name=_sanitize_name(self.spec.name),
             instruction=instruction_provider,
             tools=tools,
