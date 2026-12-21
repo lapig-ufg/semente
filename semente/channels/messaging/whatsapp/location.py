@@ -100,9 +100,11 @@ def validate_location_texts() -> None:
         template = get_hook_text("whatsapp", key)
         try:
             fields = [name for _, name, _, _ in string.Formatter().parse(template) if name is not None]
-            unknown = sorted({f for f in fields if f not in valid})
+            unknown = sorted({f or "{}" for f in fields if f not in valid})
             if not unknown:
-                template.format(**{name: "0" for name in valid})
+                # Dummies have the real types (numbers for the coordinates), so format specs such as
+                # {latitude:.4f} are checked the way they will run.
+                template.format(**{n: 0.0 if n in ("latitude", "longitude") else "x" for n in valid})
         except (ValueError, IndexError, KeyError, AttributeError) as exc:
             raise ValueError(
                 f"hooks.yml whatsapp.{key} is not a valid template ({exc}); "
@@ -110,7 +112,7 @@ def validate_location_texts() -> None:
             ) from exc
         if unknown:
             raise ValueError(
-                f"hooks.yml whatsapp.{key} uses unknown placeholder(s) {', '.join(unknown)}; "
+                f"hooks.yml whatsapp.{key} uses unknown or positional placeholder(s) {', '.join(unknown)}; "
                 f"valid placeholders: {', '.join(valid)}"
             )
 

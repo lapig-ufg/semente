@@ -349,7 +349,7 @@ def test_bad_templates_fail_with_the_valid_placeholders(tmp_path, group):
 def test_bad_template_fails_build_app_not_the_first_pin(tmp_path, monkeypatch, whatsapp_env):
     patch_harness(monkeypatch)
     use_hooks(tmp_path, {"location_pin_feature": "{sauce}"})
-    with pytest.raises(ValueError, match="unknown placeholder.*sauce"):
+    with pytest.raises(ValueError, match="unknown or positional placeholder.*sauce"):
         build_app(write_manifest(tmp_path), channels=[Whatsapp()], interfaces=[])
 
 
@@ -412,3 +412,29 @@ def test_constructor_wins_and_only_the_effective_source_is_allowed(tmp_path, mon
                     whatsapp={"location_pin": {"source": "third", "feature_type": "farm"}})
     assert create_call(tools, "pinsrc")["feature"]["source"] == "pinsrc"
     assert "not allowed" in create_call(tools, "third")["error"]
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        "Lat {latitude:.4f} Lon {longitude:>10}",
+        "{{literal}} {latitude:+.2f},{longitude:08.3f}",
+    ],
+)
+def test_format_specs_and_escaped_braces_are_accepted(tmp_path, template):
+    from semente.channels.messaging.whatsapp.location import validate_location_texts
+
+    use_hooks(tmp_path, {"location_pin_default": template,
+                         "location_pin_feature": template + " {feature_type} {feature_description} {source:>8}"})
+    validate_location_texts()
+    assert location_text(-16.6, -49.2, None) == template.format(latitude=-16.6, longitude=-49.2)
+
+
+@pytest.mark.parametrize("template", ["{0}", "{}", "{latitude.x}", "{latitude", "latitude}", "{sauce}", "{latitude:.4f"])
+def test_still_rejected(tmp_path, template):
+    from semente.channels.messaging.whatsapp.location import validate_location_texts
+
+    use_hooks(tmp_path, {"location_pin_default": template})
+    with pytest.raises(ValueError, match=r"valid placeholders: latitude, longitude") as exc:
+        validate_location_texts()
+    assert "placeholder(s) ;" not in str(exc.value)  # an empty name is reported as "{}"
